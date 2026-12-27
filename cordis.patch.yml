@@ -1,0 +1,4 @@
+# dsh-wallpaper-engine: Host scanner/media routes + Client settings page and backdrop.
+- insert:
+    - id: dsh-wallpaper-engine
+      name: '@local/dsh-wallpaper-engine'

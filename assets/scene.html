@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DSH wallpaper scene</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+    #wp { position: fixed; inset: 0; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <div id="wp"></div>
+  <script src="/dsh-wallpaper/engine/webwallgl.global.min.js"></script>
+  <script>
+    (function () {
+      var query = new URLSearchParams(location.search);
+      var id = query.get('id') || '';
+      var hostOrigin = location.origin;
+      var container = document.getElementById('wp');
+
+      function clampFps(value) {
+        var n = Math.round(Number(value) || 30);
+        return Math.max(15, Math.min(60, n));
+      }
+      var fps = clampFps(query.get('fps'));
+
+      function say(state, detail) {
+        try {
+          parent.postMessage({
+            source: 'dsh-wallpaper-scene',
+            state: state,
+            detail: detail === undefined ? '' : String(detail).slice(0, 300),
+          }, hostOrigin);
+        } catch (_) {}
+      }
+
+      if (!/^[0-9a-f]{8,64}$/i.test(id)) { say('error', '无效的壁纸标识'); return; }
+      if (!window.WebWallGL || typeof window.WebWallGL.mount !== 'function') {
+        say('error', '场景渲染器加载失败');
+        return;
+      }
+
+      var failed = false;
+      var paused = false;
+      var instance = null;
+      function fail(error) {
+        if (failed) return;
+        failed = true;
+        say('error', (error && (error.message || error.reason && error.reason.message)) || error || '场景加载失败');
+      }
+
+      window.addEventListener('error', function (event) { fail(event.error || event.message); });
+      window.addEventListener('unhandledrejection', function (event) { fail(event.reason); });
+
+      var base = new URL('/dsh-wallpaper/project/' + encodeURIComponent(id) + '/', hostOrigin).href;
+      var source = window.WebWallGL.httpSource(base);
+      window.WebWallGL.mount(container, {
+        source: source,
+        fps: fps,
+        fit: 'cover',
+        autoQuality: true,
+        onError: fail,
+      }).then(function (value) {
+        instance = value;
+        if (paused && instance && typeof instance.pause === 'function') instance.pause();
+        say('ready');
+      }).catch(fail);
+
+      window.addEventListener('message', function (event) {
+        if (event.source !== parent) return;
+        var data = event.data;
+        if (!data || data.source !== 'dsh-wallpaper-host') return;
+        if (data.type === 'ping') {
+          say('pong');
+        } else if (data.type === 'pause') {
+          paused = true;
+          if (instance && typeof instance.pause === 'function') instance.pause();
+        } else if (data.type === 'resume') {
+          paused = false;
+          if (instance && typeof instance.resume === 'function') instance.resume();
+        } else if (data.type === 'fps') {
+          fps = clampFps(data.fps);
+          if (instance && typeof instance.setFps === 'function') instance.setFps(fps);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
