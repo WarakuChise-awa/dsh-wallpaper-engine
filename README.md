@@ -2,7 +2,7 @@
 
 把本机 Wallpaper Engine 的工程作为 [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness) 界面的背景：支持视频、WebGL 场景与静态预览，并可基于当前壁纸自动给界面着色。无需购买或订阅本插件；**使用场景壁纸仍需要用户自己安装并拥有 Wallpaper Engine**，本仓库不分发游戏素材或壁纸。
 
-![对话界面内的环境面板、新会话按钮与莫奈取色背景](docs/monet-panels-tinted.webp)
+![主界面示例：壁纸背景上的新会话输入框使用淡紫色莫奈取色](docs/monet-panels-tinted.webp)
 
 ## 功能
 
