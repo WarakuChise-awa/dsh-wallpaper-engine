@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-wallpaper-engine",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Use local Wallpaper Engine projects as the DeepSeek Harness background without changing the Windows desktop wallpaper.",
   "type": "module",
@@ -25,7 +25,7 @@
     "THIRD_PARTY_LICENSES.md"
   ],
   "engines": {
-    "dsh": "^0.4.0-alpha.2"
+    "dsh": ">=0.2.2-rc.3 <0.2.3-0 || ^0.4.0-alpha.2"
   },
   "license": "MIT",
   "dsh": {

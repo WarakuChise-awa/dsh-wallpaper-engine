@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
       panelOpacityHint: '0% lets the wallpaper show through completely; higher values add more interface fill.',
       backgroundBlur: 'Background blur',
       backgroundBlurHint: 'Softens wallpaper detail so foreground text stays readable.',
-      monetHint: 'The composer, New Session button, environment panel, and change/file cards are tinted from the current wallpaper preview; text contrast is checked against the active theme.',
+      monetHint: 'The composer, New Session button, and any available environment or file cards are tinted from the current wallpaper preview; text contrast is checked against the active theme.',
       footnote: 'Everything runs locally. Wallpaper Engine projects are read-only; the Windows desktop wallpaper is never changed.',
     }
 
@@ -90,7 +90,7 @@ window.__ModuleLoader__.load({
       panelOpacityHint: '0% 完全透出壁纸，数值越高界面底色越实。',
       backgroundBlur: '背景模糊',
       backgroundBlurHint: '柔化壁纸细节，让前景文字更清晰。',
-      monetHint: '对话框、新会话按钮、右侧环境面板和改动/文件卡片会从当前壁纸预览自动提取莫奈式配色，并按主题文字颜色校验对比度。',
+      monetHint: '对话框、新会话按钮以及当前版本提供的环境与文件卡片会从当前壁纸预览自动提取莫奈式配色，并按主题文字颜色校验对比度。',
       footnote: '全部在本地运行，对 Wallpaper Engine 工程只读，不会修改 Windows 桌面壁纸。',
     }
 
@@ -474,17 +474,33 @@ window.__ModuleLoader__.load({
     }
 
     function readMonetContext() {
-      const dark = document.body.hasAttribute('data-ds-dark-theme')
-      const textPrimary = resolveCssColor('var(--dsw-alias-label-primary)') || (dark ? { r: 249, g: 250, b: 251 } : { r: 15, g: 17, b: 21 })
-      const textSecondary = resolveCssColor('var(--dsw-alias-label-secondary)') || (dark ? { r: 190, g: 196, b: 205 } : { r: 90, g: 98, b: 112 })
-      return {
-        dark,
-        paper: resolveCssColor('var(--dsw-alias-bg-layer-1)') || (dark ? { r: 24, g: 26, b: 32 } : { r: 255, g: 255, b: 255 }),
-        textPrimary,
-        textSecondary,
-        textTertiary: resolveCssColor('var(--dsw-alias-label-tertiary)') || textSecondary,
-        textCaption: resolveCssColor('var(--dsw-alias-label-caption)') || textSecondary,
-        border: resolveCssColor('var(--dsw-alias-border-l2)') || (dark ? { r: 74, g: 78, b: 88 } : { r: 210, g: 214, b: 220 }),
+      // Measure the theme's own tokens, not the palette this plugin wrote back
+      // to the same variables on a previous refresh. Disabling the plugin
+      // stylesheet is synchronous and is reverted before the browser paints.
+      const sheets = []
+      for (const style of document.querySelectorAll('style[data-dsh-wallpaper-style]')) {
+        try {
+          if (style.sheet && !style.sheet.disabled) {
+            style.sheet.disabled = true
+            sheets.push(style.sheet)
+          }
+        } catch (_) {}
+      }
+      try {
+        const dark = document.body.hasAttribute('data-ds-dark-theme')
+        const textPrimary = resolveCssColor('var(--dsw-alias-label-primary)') || (dark ? { r: 249, g: 250, b: 251 } : { r: 15, g: 17, b: 21 })
+        const textSecondary = resolveCssColor('var(--dsw-alias-label-secondary)') || (dark ? { r: 190, g: 196, b: 205 } : { r: 90, g: 98, b: 112 })
+        return {
+          dark,
+          paper: resolveCssColor('var(--dsw-alias-bg-layer-1)') || (dark ? { r: 24, g: 26, b: 32 } : { r: 255, g: 255, b: 255 }),
+          textPrimary,
+          textSecondary,
+          textTertiary: resolveCssColor('var(--dsw-alias-label-tertiary)') || textSecondary,
+          textCaption: resolveCssColor('var(--dsw-alias-label-caption)') || textSecondary,
+          border: resolveCssColor('var(--dsw-alias-border-l2)') || (dark ? { r: 74, g: 78, b: 88 } : { r: 210, g: 214, b: 220 }),
+        }
+      } finally {
+        for (const sheet of sheets) sheet.disabled = false
       }
     }
 
@@ -550,7 +566,14 @@ window.__ModuleLoader__.load({
       for (let step = 0; step <= steps; step += 1) {
         const weight = Math.max(0, maxWeight - step * 0.02)
         const tint = mixRgb(paper, color, weight)
-        if (roles.every((role) => contrastRatio(tint, role.text) >= role.min)) return { color: tint, weight }
+        if (roles.every((role) => {
+          // Some DSH themes ship secondary text whose baseline contrast is
+          // already below our target (0.2.2's caption is one such token). Stay
+          // near that baseline instead of forcing the surface back to paper.
+          const baseline = contrastRatio(paper, role.text)
+          const required = Math.min(role.min, Math.max(1, baseline - 0.1))
+          return contrastRatio(tint, role.text) >= required
+        })) return { color: tint, weight }
         if (weight === 0) break
       }
       return { color: paper, weight: 0 }
