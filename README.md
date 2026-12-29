@@ -2,6 +2,8 @@
 
 把本机 Wallpaper Engine 的工程作为 [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness) 界面的背景：支持视频、WebGL 场景与静态预览，并可基于当前壁纸自动给界面着色。无需购买或订阅本插件；**使用场景壁纸仍需要用户自己安装并拥有 Wallpaper Engine**，本仓库不分发游戏素材或壁纸。
 
+> **Wallpaper Engine 本体需自行在 Steam 购买**：[Steam 商店 · Wallpaper Engine（AppID 431960）](https://store.steampowered.com/app/431960/Wallpaper_Engine/?l=schinese)。本插件不包含、不分发游戏本体或壁纸素材，与 Wallpaper Engine 的开发者无隶属或合作关系。
+
 ![主界面示例：壁纸背景上的新会话输入框使用淡紫色莫奈取色](docs/monet-panels-tinted.webp)
 
 ## 功能
@@ -14,7 +16,7 @@
 
 ## 安装
 
-**要求**：Windows、DSH `0.2.2-rc.3` 或 `0.4.0-alpha.2`（包中声明 `>=0.2.2-rc.3 <0.2.3-0 || ^0.4.0-alpha.2`），以及本机的 Wallpaper Engine。其他 DSH 版本尚未逐一实机验证。
+**要求**：Windows、DSH `0.2.2-rc.3` 或 `0.4.0-alpha.2`（包中声明 `>=0.2.2-rc.3 <0.2.3-0 || ^0.4.0-alpha.2`），以及本机的 [Wallpaper Engine](https://store.steampowered.com/app/431960/Wallpaper_Engine/?l=schinese)（需自行在 Steam 购买，插件不含本体）。其他 DSH 版本尚未逐一实机验证。
 
 1. 下载本仓库（可使用 GitHub 的 **Code → Download ZIP** 并解压），进入包含 `package.json` 的 `dsh-wallpaper-engine` 目录。
 2. 在 DSH 的「插件」管理器里选择本地目录安装，例如：
@@ -56,7 +58,7 @@
 
 ## 已知限制
 
-- 仅支持 Windows 的 Steam 安装方式；插件不打包 Wallpaper Engine 或其素材。
+- 仅支持 Windows 的 Steam 安装方式；插件不打包 [Wallpaper Engine](https://store.steampowered.com/app/431960/Wallpaper_Engine/?l=schinese) 或其素材。
 - 非视频/场景的工程只显示静态预览；暂不复刻从 `.tex` 提取高清静态图的步骤。
 - 依赖 DSH 的 Web 插件接口与部分界面 DOM/主题令牌，DSH 更新后可能需要适配。`0.2.2-rc.3` 与 `0.4.0-alpha.2` 的接口和界面结构已核对；其他版本未逐一验证。
 - 场景渲染依赖浏览器的 WebGL 支持。异常时关闭场景动画并刷新页面，或暂时停用插件。
@@ -100,4 +102,4 @@ node scripts/test-wallpaper-release.mjs
 
 ## 许可与鸣谢
 
-本插件代码以 [MIT License](LICENSE) 发布。场景渲染使用未修改的 [webwallgl 3.0.2](https://github.com/oneincase/webwallgl)，其 MIT 许可及署名见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。DeepSeek Harness 及 Wallpaper Engine 的版权、商标与许可归各自所有者；本仓库不包含其源代码或分发文件。
+本插件代码以 [MIT License](LICENSE) 发布。场景渲染使用未修改的 [webwallgl 3.0.2](https://github.com/oneincase/webwallgl)，其 MIT 许可及署名见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。DeepSeek Harness 及 [Wallpaper Engine](https://store.steampowered.com/app/431960/Wallpaper_Engine/?l=schinese) 的版权、商标与许可归各自所有者，Wallpaper Engine 本体需在 Steam 单独购买；本仓库不包含其源代码或分发文件。
