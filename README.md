@@ -2,7 +2,7 @@
 
 把本机 Wallpaper Engine 的工程作为 [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness) 界面的背景：支持视频、WebGL 场景与静态预览，并可基于当前壁纸自动给界面着色。无需购买或订阅本插件；**使用场景壁纸仍需要用户自己安装并拥有 Wallpaper Engine**，本仓库不分发游戏素材或壁纸。
 
-[![Wallpaper Engine on Steam](https://img.shields.io/badge/Steam-Wallpaper%20Engine-1b2838?style=for-the-badge&logo=steam&logoColor=white)](https://store.steampowered.com/app/431960/Wallpaper_Engine/?l=schinese)
+[![Wallpaper Engine on Steam](docs/steam-button.svg)](https://store.steampowered.com/app/431960/Wallpaper_Engine/?l=schinese)
 
 > **Wallpaper Engine 本体需自行在 Steam 购买（AppID 431960）**。本插件不包含、不分发游戏本体或壁纸素材，与 Wallpaper Engine 的开发者无隶属或合作关系。
 
