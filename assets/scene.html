@@ -5,84 +5,122 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DSH wallpaper scene</title>
   <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: transparent;
+    }
     #wp { position: fixed; inset: 0; overflow: hidden; }
   </style>
+  <script src="/dsh-wallpaper/engine/webwallgl.global.min.js"></script>
 </head>
 <body>
   <div id="wp"></div>
-  <script src="/dsh-wallpaper/engine/webwallgl.global.min.js"></script>
   <script>
     (function () {
+      'use strict';
+
+      // This is the same playback path Aula Hub 2.9.0 uses. It creates the
+      // lightweight scene runtime (`createScene`) instead of the full
+      // `mount()` runtime, and lets the host webpage own input isolation.
+      // Aula does not add input listeners, stub AudioContext, disable the
+      // audio/media bridges, or inject shields into nested frames. The
+      // corresponding iframe and layer are pointer-events:none in the host,
+      // so the scene keeps animating but never receives user interaction.
       var query = new URLSearchParams(location.search);
       var id = query.get('id') || '';
       var hostOrigin = location.origin;
-      var container = document.getElementById('wp');
+      var fps = Math.max(15, Math.min(60, Math.round(Number(query.get('fps'))) || 30));
+      var autoQuality = true;
+      var dpr = window.devicePixelRatio || 1;
 
-      function clampFps(value) {
-        var n = Math.round(Number(value) || 30);
-        return Math.max(15, Math.min(60, n));
-      }
-      var fps = clampFps(query.get('fps'));
-
-      function say(state, detail) {
+      function post(state, message) {
         try {
           parent.postMessage({
             source: 'dsh-wallpaper-scene',
             state: state,
-            detail: detail === undefined ? '' : String(detail).slice(0, 300),
+            message: message || '',
+            // Keep the existing DSH client contract while also carrying
+            // Aula's `message` field.
+            detail: message || '',
           }, hostOrigin);
         } catch (_) {}
       }
 
-      if (!/^[0-9a-f]{8,64}$/i.test(id)) { say('error', '无效的壁纸标识'); return; }
-      if (!window.WebWallGL || typeof window.WebWallGL.mount !== 'function') {
-        say('error', '场景渲染器加载失败');
+      if (!/^[0-9a-f]{8,64}$/i.test(id)) {
+        post('error', 'missing-id');
+        return;
+      }
+      if (!globalThis.WebWallGL || typeof globalThis.WebWallGL.createScene !== 'function') {
+        post('error', 'engine-missing');
         return;
       }
 
-      var failed = false;
-      var paused = false;
-      var instance = null;
-      function fail(error) {
-        if (failed) return;
-        failed = true;
-        say('error', (error && (error.message || error.reason && error.reason.message)) || error || '场景加载失败');
+      var WP = globalThis.WebWallGL;
+      var instance;
+      try {
+        instance = WP.createScene(document.getElementById('wp'), {
+          fit: 'cover',
+          fps: fps,
+          autoQuality: autoQuality,
+          renderDpr: dpr,
+        });
+      } catch (err) {
+        post('error', String((err && err.message) || err).slice(0, 200));
+        return;
       }
 
-      window.addEventListener('error', function (event) { fail(event.error || event.message); });
-      window.addEventListener('unhandledrejection', function (event) { fail(event.reason); });
+      instance.on('error', function (err) {
+        post('error', String((err && err.message) || err).slice(0, 200));
+      });
 
-      var base = new URL('/dsh-wallpaper/project/' + encodeURIComponent(id) + '/', hostOrigin).href;
-      var source = window.WebWallGL.httpSource(base);
-      window.WebWallGL.mount(container, {
-        source: source,
-        fps: fps,
-        fit: 'cover',
-        autoQuality: true,
-        onError: fail,
-      }).then(function (value) {
-        instance = value;
-        if (paused && instance && typeof instance.pause === 'function') instance.pause();
-        say('ready');
-      }).catch(fail);
+      // Aula keeps the backing store at the current device pixel ratio.
+      // Without an explicit renderDpr, webwallgl can reduce it to 0.4x when
+      // it detects software rendering, making scenes visibly soft.
+      var dprTimer = null;
+      window.addEventListener('resize', function () {
+        if (dprTimer) clearTimeout(dprTimer);
+        dprTimer = setTimeout(function () {
+          var next = window.devicePixelRatio || 1;
+          if (Math.abs(next - dpr) < 0.01) return;
+          dpr = next;
+          try { instance.setRenderDpr(dpr); } catch (_) {}
+        }, 350);
+      });
+
+      var base = new URL(
+        '/dsh-wallpaper/project/' + encodeURIComponent(id) + '/',
+        hostOrigin,
+      ).href;
+
+      instance.load(WP.httpSource(base)).then(function () {
+        post('ready');
+      }).catch(function (err) {
+        post('error', String((err && err.message) || err).slice(0, 200));
+      });
 
       window.addEventListener('message', function (event) {
-        if (event.source !== parent) return;
-        var data = event.data;
-        if (!data || data.source !== 'dsh-wallpaper-host') return;
-        if (data.type === 'ping') {
-          say('pong');
-        } else if (data.type === 'pause') {
-          paused = true;
-          if (instance && typeof instance.pause === 'function') instance.pause();
-        } else if (data.type === 'resume') {
-          paused = false;
-          if (instance && typeof instance.resume === 'function') instance.resume();
-        } else if (data.type === 'fps') {
-          fps = clampFps(data.fps);
-          if (instance && typeof instance.setFps === 'function') instance.setFps(fps);
-        }
+        if (event.source !== parent || event.origin !== hostOrigin) return;
+        var data = event.data || {};
+        if (data.source && data.source !== 'dsh-wallpaper-host') return;
+        try {
+          if (data.type === 'pause') instance.pause();
+          else if (data.type === 'resume') instance.resume();
+          else if (data.type === 'fps' && Number(data.fps)) {
+            fps = Math.max(15, Math.min(60, Math.round(Number(data.fps)) || 30));
+            instance.setFps(fps);
+          } else if (data.type === 'ping') {
+            var info = '';
+            try {
+              var canvas = document.querySelector('#wp canvas');
+              if (canvas && canvas.clientWidth) {
+                info = (window.devicePixelRatio || 1) + '|' + (
+                  canvas.width / (canvas.clientWidth * (window.devicePixelRatio || 1))
+                ).toFixed(2);
+              }
+            } catch (_) {}
+            post('pong', info);
+          }
+        } catch (_) {}
       });
     })();
   </script>

@@ -14,6 +14,8 @@ window.__ModuleLoader__.load({
     const NS = 'wallpaper'
     const STORAGE_KEY = 'dsh-wallpaper-engine:v1'
     const SCAN_TTL_MS = 20_000
+    const SCENE_PING_MS = 1500
+    const SCENE_LOAD_TIMEOUT_MS = 30_000
     const FPS_CHOICES = [60, 30, 15]
 
     const EN = {
@@ -27,8 +29,8 @@ window.__ModuleLoader__.load({
       statusFailed: 'Wallpaper scan failed. Check the DSH log and try again.',
       scanning: 'Scanning…',
       rescan: 'Rescan',
-      sceneLive: 'Scene animation rendering',
-      sceneLiveHint: 'When off, the scene page and its renderer are removed, and the scene falls back to its preview image. CPU and GPU usage drop to idle.',
+      sceneLive: 'Scene playback',
+      sceneLiveHint: 'Plays the scene as a silent looping background without scene interaction. When off, the scene and its renderer are removed and the preview image is shown.',
       fps: 'Frame rate',
       filterAll: 'All',
       filterVideo: 'Video wallpapers',
@@ -66,8 +68,8 @@ window.__ModuleLoader__.load({
       statusFailed: '扫描壁纸失败，请查看 DSH 日志后重试',
       scanning: '扫描中…',
       rescan: '重新扫描',
-      sceneLive: '场景动画渲染',
-      sceneLiveHint: '关闭后会卸载场景页并停止渲染，壁纸换成该场景的预览图，CPU 与显存占用归零。',
+      sceneLive: '场景播放',
+      sceneLiveHint: '将场景作为静音循环背景播放，不响应鼠标、键盘或场景内的点击交互。关闭后会卸载场景并停止渲染，改用预览图。',
       fps: '帧率',
       filterAll: '全部',
       filterVideo: '视频壁纸',
@@ -159,6 +161,9 @@ window.__ModuleLoader__.load({
           || (item.kind === 'scene' && (config.sceneLive || Boolean(item.preview)))
           || (item.kind === 'image' && Boolean(item.preview))
         )
+        const sceneFallback = Boolean(
+          loadError && item && item.kind === 'scene' && item.preview,
+        )
         return {
           enabled: config.enabled,
           projectId: config.projectId,
@@ -175,7 +180,11 @@ window.__ModuleLoader__.load({
           scannedAt: lastFetchAt,
           attempt,
           item,
-          visible: config.enabled && !loadError && supported,
+          sceneFallback,
+          // On a scene failure Aula keeps the wallpaper visible by switching
+          // to the stored still/preview image. Do the same when we have a
+          // preview; the error banner and Retry action stay available.
+          visible: config.enabled && supported && (!loadError || sceneFallback),
         }
       }
 
@@ -831,6 +840,7 @@ body.dshwp-wallpaper-on [data-slot="sidebar.session.action"] button {
       }, [visible])
 
       const sceneLive = Boolean(item && item.kind === 'scene' && snap.sceneLive)
+      const scenePlaying = sceneLive && !snap.loadError
 
       React.useEffect(() => {
         if (!visible || !item) return undefined
@@ -841,25 +851,25 @@ body.dshwp-wallpaper-on [data-slot="sidebar.session.action"] button {
           if (item.kind === 'video' && video) {
             if (hidden) video.pause()
             else video.play().catch(() => {})
-          } else if (item.kind === 'scene' && snap.sceneLive && frame && frame.contentWindow) {
+          } else if (item.kind === 'scene' && scenePlaying && frame && frame.contentWindow) {
             frame.contentWindow.postMessage({ source: 'dsh-wallpaper-host', type: hidden ? 'pause' : 'resume' }, window.location.origin)
           }
         }
         syncPlayback()
         document.addEventListener('visibilitychange', syncPlayback)
         return () => document.removeEventListener('visibilitychange', syncPlayback)
-      }, [visible, item, snap.sceneLive, snap.attempt])
+      }, [visible, item, scenePlaying, snap.attempt])
 
       React.useEffect(() => {
-        if (!sceneLive) return
+        if (!scenePlaying) return
         const frame = frameRef.current
         if (frame && frame.contentWindow) {
           frame.contentWindow.postMessage({ source: 'dsh-wallpaper-host', type: 'fps', fps: snap.fps }, window.location.origin)
         }
-      }, [sceneLive, snap.fps, item && item.id, snap.attempt])
+      }, [scenePlaying, snap.fps, item && item.id, snap.attempt])
 
       React.useEffect(() => {
-        if (!sceneLive) return undefined
+        if (!scenePlaying) return undefined
         let settled = false
         let heartbeat = 0
         let timeout = 0
@@ -875,28 +885,36 @@ body.dshwp-wallpaper-on [data-slot="sidebar.session.action"] button {
           if (!frame || event.source !== frame.contentWindow) return
           const data = event.data
           if (!data || data.source !== 'dsh-wallpaper-scene') return
-          if (data.state === 'ready' || data.state === 'pong') {
+          if (data.state === 'ready') {
             settled = true
             clearTimers()
+            // Aula re-syncs visibility after the scene reports ready. This
+            // covers a wallpaper that finished loading while the page was
+            // already hidden.
+            send({ type: document.hidden ? 'pause' : 'resume' })
+          } else if (data.state === 'pong') {
+            // The wrapper answers pings before the scene's first frame is
+            // ready. Treat this only as "the iframe is alive"; it must not
+            // cancel the load timeout or hide a stalled scene.
           } else if (data.state === 'error') {
             clearTimers()
             store.reportLoadError(String(data.detail || 'scene-error'))
           }
         }
         window.addEventListener('message', onMessage)
-        heartbeat = window.setInterval(() => { if (!settled) send({ type: 'ping' }) }, 1500)
+        heartbeat = window.setInterval(() => { if (!settled) send({ type: 'ping' }) }, SCENE_PING_MS)
         timeout = window.setTimeout(() => {
           if (!settled) {
             clearTimers()
             store.reportLoadError('scene-timeout')
           }
-        }, 20000)
+        }, SCENE_LOAD_TIMEOUT_MS)
         send({ type: 'ping' })
         return () => {
           clearTimers()
           window.removeEventListener('message', onMessage)
         }
-      }, [sceneLive, item && item.id, snap.attempt, store])
+      }, [scenePlaying, item && item.id, snap.attempt, store])
 
       React.useEffect(() => {
         if (!visible || !item) {
@@ -982,7 +1000,7 @@ body.dshwp-wallpaper-on {
           tabIndex: -1,
           onError: () => store.reportLoadError('video-error'),
         })
-      } else if (item.kind === 'scene' && snap.sceneLive) {
+      } else if (item.kind === 'scene' && scenePlaying) {
         media = h('iframe', {
           key: 'scene-' + item.id + '-' + snap.attempt,
           ref: frameRef,
@@ -990,7 +1008,6 @@ body.dshwp-wallpaper-on {
           src: '/dsh-wallpaper/scene.html?id=' + encodeURIComponent(item.id) + '&fps=' + snap.fps + '&a=' + snap.attempt,
           title: '',
           sandbox: 'allow-scripts allow-same-origin',
-          allow: 'autoplay',
           tabIndex: -1,
         })
       } else {

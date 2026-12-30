@@ -92,13 +92,35 @@ function parseRange(header, total) {
   return { status: 206, start, end }
 }
 
+function etagFor(stat) {
+  return `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`
+}
+
 function serveFile(request, file, stat, { cacheControl = 'private, max-age=60', mime } = {}) {
   const total = stat.size
-  const range = parseRange(request.headers.get('range'), total)
+  const etag = etagFor(stat)
+  const lastModified = new Date(stat.mtimeMs).toUTCString()
+  const rangeHeader = request.headers.get('range')
+  if (!rangeHeader && request.headers.get('if-none-match') === etag) {
+    return new Response(null, {
+      status: 304,
+      headers: {
+        'Cache-Control': cacheControl,
+        'ETag': etag,
+        'Last-Modified': lastModified,
+      },
+    })
+  }
+  const range = parseRange(rangeHeader, total)
   if (!range) {
     return new Response(null, {
       status: 416,
-      headers: { 'Content-Range': `bytes */${total}`, 'Cache-Control': 'no-store' },
+      headers: {
+        'Content-Range': `bytes */${total}`,
+        'Cache-Control': 'no-store',
+        'ETag': etag,
+        'Last-Modified': lastModified,
+      },
     })
   }
   const headers = {
@@ -106,6 +128,8 @@ function serveFile(request, file, stat, { cacheControl = 'private, max-age=60', 
     'Cache-Control': cacheControl,
     'Accept-Ranges': 'bytes',
     'Content-Length': String(total === 0 ? 0 : range.end - range.start + 1),
+    'ETag': etag,
+    'Last-Modified': lastModified,
     'X-Content-Type-Options': 'nosniff',
   }
   if (range.status === 206) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${total}`
@@ -249,8 +273,17 @@ export function apply(ctx) {
   async function prepareProject(rawId) {
     const id = decodeSegment(rawId)
     if (!id) return null
-    if (!projectById(id)) await getScan(false)
-    return { id, project: projectById(id) }
+    let project = projectById(id)
+    if (!project) {
+      // Asset requests for an already indexed project must not trigger a
+      // whole-library scan whenever SCAN_TTL_MS expires. This matters most
+      // for scenes: their wrapper fetches project.json and scene.pkg in
+      // sequence, so a stale scan here used to add a full scan to the
+      // critical path of the first frame.
+      await getScan(false)
+      project = projectById(id)
+    }
+    return { id, project }
   }
 
   const register = (route) => ctx.effect(() => ctx.webServer.register({ auth: 'required', ...route }))
@@ -365,9 +398,14 @@ export function apply(ctx) {
       try {
         const stat = await fsp.stat(file)
         if (!stat.isFile()) return notFound('Project file not found')
-        // Project JSON is tiny and may change when Wallpaper Engine rewrites it;
-        // large scene assets may be large, so cache only briefly and support ranges.
-        return serveFile(request, file, stat, { cacheControl: 'private, max-age=60' })
+        // project.json is small and can change when Wallpaper Engine rewrites
+        // it. Scene packages and their textures are large and immutable for
+        // most sessions: reuse them from the browser cache for ten minutes,
+        // while ETag still allows conditional refreshes after expiry.
+        const cacheControl = rel === 'project.json'
+          ? 'private, max-age=60'
+          : 'private, max-age=600'
+        return serveFile(request, file, stat, { cacheControl })
       } catch { return notFound('Project file not found') }
     },
   })
@@ -379,7 +417,7 @@ export function apply(ctx) {
       try {
         const stat = await fsp.stat(ENGINE_FILE)
         return serveFile(request, ENGINE_FILE, stat, {
-          cacheControl: 'private, max-age=3600',
+          cacheControl: 'private, max-age=86400',
           mime: 'text/javascript; charset=utf-8',
         })
       } catch { return notFound('Scene engine unavailable') }
