@@ -1,108 +1,94 @@
-# dsh-wallpaper-engine
+# 动态壁纸 · Dynamic wallpaper for DSH
 
-把本机 Wallpaper Engine 的工程作为 [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness) 界面的背景：支持视频、WebGL 场景与静态预览，并可基于当前壁纸自动给界面着色。无需购买或订阅本插件；**使用场景壁纸仍需要用户自己安装并拥有 Wallpaper Engine**，本仓库不分发游戏素材或壁纸。
+把 **Wallpaper Engine** 的本地壁纸铺在 DeepSeek Harness 客户端背景上，不改 Windows 桌面壁纸。
 
-[![Wallpaper Engine on Steam](docs/steam-button.svg)](https://store.steampowered.com/app/431960/Wallpaper_Engine/?l=schinese)
+## 使用
 
-> **Wallpaper Engine 本体需自行在 Steam 购买（AppID 431960）**。本插件不包含、不分发游戏本体或壁纸素材，与 Wallpaper Engine 的开发者无隶属或合作关系。
+1. 在 DSH 的 **插件** 页添加本目录（或通过插件市场/本地目录安装），启用 `@local/dsh-wallpaper-engine`。
+2. 打开 **设置 → 动态壁纸**。
+3. 打开「启用动态壁纸」，点击「重新扫描」。
+4. 选一张壁纸。视频壁纸会循环播放；场景壁纸开启「场景播放」后作为**静音循环背景**渲染（不响应鼠标、点击、键盘、滚轮等场景交互），关闭后只显示工程预览图。
+5. 帧率可选 60 / 30 / 15。场景播放关闭时不会创建场景 iframe，也不会继续渲染。
+6. 「背景外观」里可调 **界面不透明度**（0%–100%，默认 32%，0% 时主界面与侧栏都完全透出壁纸）和 **背景模糊**（0–32 px，默认 12 px）。两个滑块即时生效并写入本地设置；不透明度只影响 `bg-base` 与侧栏底色，设置面板等浮层保持可读。
+7. 对话框、侧栏顶部的「新会话」按钮，以及当前 DSH 版本提供的环境/改动摘要/交付文件卡片，都会从当前壁纸预览图提取两枚莫奈式柔和主色，并与主题纸张和文字颜色混合。对话框使用渐变，面板按层级使用不同深浅的着色；未专门写死的白底卡片通过 `bg-layer-1`、`card-fill`、`button-elevated-fill` 等主题令牌一起着色。旧版 `0.2.2-rc.3` 的说明文字基线对比度较低，面板和卡片的着色会更浅，但不会把已有对比度再降低 0.1 以上。
+8. 着色会逐点校验主文字 ≥ 7:1、次文字 ≥ 4.5:1，并尽量保证三级文字 ≥ 3.2:1、说明文字 ≥ 3:1；不满足时自动降低颜色比例。壁纸或主题变化时自动刷新，取色失败时使用内置的蓝紫/豆沙色对。
 
-![主界面示例：壁纸背景上的新会话输入框使用淡紫色莫奈取色](docs/monet-panels-tinted.webp)
+### 壁纸自定义控制台
 
-## 功能
+当前壁纸是场景时，设置页会出现「壁纸自定义控制台」。它读取该场景 `project.json` 声明的 `general.properties`，自动生成对应控件：
 
-- 扫描 Steam 创意工坊和 Wallpaper Engine 本地工程的 `project.json`，在 DSH 设置页中选择壁纸。
-- 视频背景循环播放；场景背景由 `webwallgl` 实时渲染，可以作为**静音循环背景**播放（不响应鼠标、点击、键盘、滚轮等场景交互），也可以关闭场景播放，只保留一张预览图。
-- 可调节界面不透明度（0%–100%）、背景模糊（0–32 px）和场景帧率（60/30/15）。
-- 从当前壁纸的预览图提取柔和的“莫奈”式主色，为输入对话框、新会话按钮、会话环境面板、改动摘要与交付文件卡片着色；按主题文字颜色校验对比度，适配明暗主题。取色失败时使用内置配色。
-- 不启动 Wallpaper Engine 可执行文件，不更改 Windows 桌面壁纸，不上传本机项目。
+- 开关（`bool`）、滑杆（`slider`）、下拉选项（`combo`）、颜色（`color`）和文本（`textinput`）；
+- 按画面镜头、音频感应、文字、鼠标、音乐和通用设置分组；
+- 支持属性条件显示、当前修改数量状态和「恢复此壁纸默认值」；
+- 每个属性按场景壁纸 ID 单独保存到 `$DSH_HOME/wallpaper-scenes/<id>.json`，切换壁纸时恢复各自的配置；
+- 修改实时通过 `postMessage` 发送给场景 iframe，由 `webwallgl.setProperties()` 重新应用图层、着色器和脚本属性，不重新加载 `scene.pkg`，也不写回工程文件。
 
-## 安装
+只展示 `webwallgl` 能热更新的五类属性；资源选择器、只读文字、分组标题等不会作为可编辑控件。
 
-**要求**：Windows、DSH `0.2.2-rc.3` 或 `0.4.x`（包中声明 `>=0.2.2-rc.3 <0.2.3-0 || >=0.4.0-alpha.2 <0.5.0`），以及本机的 [Wallpaper Engine](https://store.steampowered.com/app/431960/Wallpaper_Engine/?l=schinese)（需自行在 Steam 购买，插件不含本体）。其他 DSH 版本尚未逐一实机验证。
+## 它复刻了什么
 
-1. 下载本仓库（可使用 GitHub 的 **Code → Download ZIP** 并解压），进入包含 `package.json` 的 `dsh-wallpaper-engine` 目录。
-2. 在 DSH 的「插件」管理器里选择本地目录安装，例如：
+Aula Hub 的壁纸功能把流程拆成三层：
 
-   ```text
-   plugin_manager action=install_bundle target=<解压目录>\dsh-wallpaper-engine
-   ```
-
-3. 启用插件后重新加载 DSH 页面；打开「设置 → 动态壁纸」。
-4. 打开「启用动态壁纸」，点击「重新扫描」，选择一张壁纸。
-
-> 直接从 GitHub 下载时会得到带版本号后缀的 ZIP。解压后请选择目录里的 `package.json` 所在目录，而不是只选 ZIP；插件 ID 仍为 `@local/dsh-wallpaper-engine`。
-
-## 版本兼容
-
-| DSH 版本 | 验证情况 | 说明 |
+| 层 | Aula Hub 的做法 | 本插件 |
 | --- | --- | --- |
-| `0.4.x`（含 `0.4.0-alpha.2`、`0.4.1-alpha.1`） | 接口已核对，0.4.0-alpha.2 已实机验证 | 路由使用 `auth: 'required'`；当前版本提供的右侧会话环境面板可用时一并着色。 |
-| `0.2.2-rc.3` | 已在隔离运行时验证 | 设置页、视频背景、WebGL 场景、沙盒 iframe、扫描/设置 API 与莫奈取色均通过；客户端 bundle 可正常加载。使用与 0.4.0 相同的 `webServer.register`、`slots`、`locale` 与 `window.__ModuleLoader__.load` 接口，插件不依赖特定 React 18/19 API。 |
+| 发现 | Electron 主进程 `wallpaper:scan` 找 Steam 库里的 `workshop/content/431960`、`myprojects`、`defaultprojects`，读取 `project.json` | Host 端 `core.js` 做同样的发现与分类，通过同源 `/dsh-wallpaper/api/scan` 返回 |
+| 媒体 | 自定义 `aula-wallpaper://` 协议提供预览、视频、场景文件和场景页 | 同源 `/dsh-wallpaper/*` 路由，在支持路由认证的 DSH 版本带登录态校验、受限在工程目录内、支持 Range |
+| 渲染 | 前端按类型渲染 `<img>` / `<video>` / `<iframe>`；场景包装页调用 `webwallgl.createScene`（不是完整 `mount`），传入 `fit`、`fps`、`autoQuality`、`renderDpr`，再 `load(httpSource(...))`；通过 `postMessage` 做就绪、心跳与暂停/帧率控制 | 同样的三态渲染；场景页按 Aula 2.9.0 的同一调用链使用 vendored `webwallgl 3.0.2`（MIT，见 `THIRD_PARTY_LICENSES.md`） |
 
-在 `0.2.2-rc.3` 上要注意两点：
+与 Aula Hub 一致的关键行为：
 
-- 该版本的右侧会话面板尚未出现，因此相关着色规则不会命中；对话框、新会话按钮、改动摘要和交付文件卡片沿用同一套取色规则。旧版 `--dsw-alias-label-caption` 的基线对比度低于 3:1，面板和卡片会在不把已有对比度再降低 0.1 以上的前提下轻微着色，因此比 0.4.0 上更浅，优先保证文字可读。
-- 该版本的 `WebServer` **没有** `auth: 'required'` 这样的路由级认证选项；插件沿用相同的同源路由注册方式，不能在该版本上获得 DSH 0.4.0 的路由准入保护。旧版默认只监听 loopback，请保持这一默认设置，不要把 `0.2.2-rc.3` 的 DSH 暴露到不可信网络。
+- 不启动 `wallpaper64.exe` / `wallpaper32.exe`，不修改桌面壁纸。
+- 只扫描 Steam `431960` 创意工坊目录和 Wallpaper Engine 的 `projects/myprojects`、`projects/defaultprojects`。
+- 场景播放关闭时卸载场景页并退回预览图，停止 WebGL 渲染。
+- 场景播放时按视频背景的方式循环。Aula 将背景层和场景 iframe 都设为 `pointer-events: none`，场景页使用不带宿主输入挂载的 `createScene`，所以鼠标、点击和滚轮不会进入场景；本插件沿用这一实现，不向渲染器转发 `pushPointer`，也不额外注入输入屏蔽层。场景音量保持 webwallgl 未设置音量时的默认值（0），不通过禁用 `AudioContext` 或关闭音频/媒体处理桥来“静音”，以免改变音频响应类场景的渲染结果。
+- 场景包装页的 `pong` 只表示 iframe 存活，不会被当成首帧已就绪；首帧 `ready` 超过 30 秒或场景报错时，如果工程带预览图就继续显示预览图，并在设置页保留错误与“重试”按钮，不会让整个背景层直接消失。
+- 场景资源带 ETag 与浏览器缓存（`project.json` 60 秒、其他工程文件 10 分钟、渲染引擎 1 天）。已知工程的文件请求不会因扫描缓存过期而再次触发整库扫描，因此场景首包尤其大包的第二轮加载不再重复走全库扫描和整包传输。
+- 页面不可见时暂停视频，并向场景 iframe 发送 `pause`；恢复可见时继续。
+- 选中的工程不存在、加载失败或扫描失败时，背景回退为 DSH 原生背景，并保留可见的状态提示；场景加载失败且工程带预览图时，会优先保留预览图而不是移除整个背景层。
+- 背景透明度和模糊度可调；默认值比早期固定值更透（主界面 32%），并带 12 px 壁纸模糊以防前景文字被细节干扰。
+- 对话框（`[data-composer-card]`）、会话环境面板（`[data-session-panel]`）、改动摘要与交付物卡片（`[data-changed-files]`、`[data-presented-file]`、`[data-turn-card]`）以及侧栏「新会话」动作按钮都使用同一组莫奈取色；切换壁纸或主题会自动重算，文字对比度不足时自动降低着色比例直到安全。
 
-版本范围有意只覆盖 `0.2.2` 这一补丁线和 `0.4.x`；`0.2.3` 及以上较新的接口变化未包含在本次声明中。
+## 当前限制
 
-## 场景与使用提示
+- **网页类壁纸**（`type: "web"`，入口 `index.html`）只显示预览图，不加载任意网页 HTML。这是为了不把不受信任的网页脚本放进 DSH 的同源上下文。
+- 场景关闭后使用工程预览图；本插件没有复刻 Aula Hub 从 `.tex` 提取高清静态图的步骤。
+- 预览图直接由本地文件提供，没有生成缩略图缓存；首次打开 200+ 张壁纸时会按需加载图片。
+- 只支持 Windows 上的 Steam 安装布局，依赖 `reg` 查询 Steam 路径；找不到时可设置环境变量 `DSH_WALLPAPER_STEAM_ROOTS`（多个路径用 `;` 分隔）后重启 DSH。
+- 所有皮肤/背景布局最终取决于 DSH 的 `#root` 与 `--dsw-alias-bg-base` 令牌；如果未来的 DSH 改了根结构，壁纸层可能不再贴在应用内容下方。
 
-- **视频**：从所选工程读取工程声明的视频文件，通过支持 Range 的同源路由循环播放；无预览的工程可能不显示在列表中。
-- **场景**：开启「场景播放」时加载受限的 iframe，作为静音循环背景播放。包装页复刻 Aula Hub 2.9.0 的调用链：用 `webwallgl.createScene`（不是完整 `mount`）并传入 `fit`、`fps`、`autoQuality`、`renderDpr`，再 `load(httpSource(...))`。背景层和 iframe 均为 `pointer-events: none`，不向渲染器转发输入；不通过禁用 `AudioContext`/音频/媒体桥来静音，保持 webwallgl 默认的 0 音量。关闭时卸载 iframe 并退回预览图。页面隐藏会暂停视频或通知场景暂停，场景就绪后再同步一次当前可见状态。
-  包装页的 `pong` 只表示 iframe 存活，不会被当作首帧已就绪；首帧 `ready` 超过 30 秒或场景报错时，若工程带预览图就保留预览图并在设置页显示错误与重试。场景资源带 ETag，`project.json` 缓存 60 秒、其他工程文件 10 分钟、渲染引擎 1 天；已知工程的文件请求不会因扫描 TTL 到期而触发整库重扫。
-- **图片或网页类壁纸**：只使用工程预览图，不加载任意网页 HTML，不执行不受信任的网页脚本。
-- 背景、文字可读性与壁纸卡片都由插件本机处理。若显示异常，先尝试恢复默认外观：**32% 不透明度、12 px 模糊**。
-- 背景设置保存在 `$DSH_HOME/wallpaper-engine.json`，Windows 默认是 `%USERPROFILE%\.dsh\wallpaper-engine.json`；DSH 重启或换端口后不会丢失。
+## 安全与隐私
 
-### 找不到壁纸
+- 所有解析、扫描都在本机完成，不发送网络请求，不上传工程文件。
+- 在 DSH `0.4.0-alpha.2` 中，HTTP 路由声明 `auth: 'required'`，与 DSH Web 的登录态一致。`0.2.2-rc.3` 的 `WebServer` 不支持路由级 `auth` 选项，插件仍以同源路由注册；该旧版默认只监听 loopback，请勿把它暴露到不可信网络。
+- 任何文件路径都会规范化并验证 `realpath`，拒绝 `..`、绝对路径和符号链接逃逸。
+- 工程文件只读；设置以插件自己的配置文件保存在 `$DSH_HOME/wallpaper-engine.json`（默认 `C:\Users\<用户>\.dsh\wallpaper-engine.json`），浏览器 `localStorage`（键 `dsh-wallpaper-engine:v1`）仅作为同源页面的即时缓存。这样 DSH 重启并换端口后配置也不会丢。
+- 场景 iframe 只允许 `allow-scripts allow-same-origin`，背景层和 iframe 都以 `pointer-events: none` 隔离鼠标与触摸；DSH 额外用 `tabIndex=-1` 避免键盘焦点进入。场景页复刻 Aula 的 `createScene` 调用，不调用 `pushPointer`，也不开放宿主的输入/媒体控制桥。网页壁纸不会作为 iframe 加载。
+- 场景页**没有**屏蔽 `AudioContext`、`audio` 或 `media` 选项，也没有向内嵌 iframe 注入 `inert`/事件盾；这些额外处理会改变 Aula 的正常渲染结果。场景脚本仍运行在 iframe sandbox 与渲染器的场景脚本沙箱中；`pointer-events` 只隔离用户输入，不替代浏览器与 DSH 的路由认证边界。
 
-找不到 Steam 安装时，可设置环境变量 `DSH_WALLPAPER_STEAM_ROOTS`（多个根目录以英文分号 `;` 分隔），然后重启 DSH。插件会尝试注册表中的 Steam 路径、常见目录、`libraryfolders.vdf` 和各盘符的 Steam 目录。
+## 安装与卸载
 
-## 已知限制
-
-- 仅支持 Windows 的 Steam 安装方式；插件不打包 [Wallpaper Engine](https://store.steampowered.com/app/431960/Wallpaper_Engine/?l=schinese) 或其素材。
-- 非视频/场景的工程只显示静态预览；暂不复刻从 `.tex` 提取高清静态图的步骤。
-- 依赖 DSH 的 Web 插件接口与部分界面 DOM/主题令牌，DSH 更新后可能需要适配。`0.2.2-rc.3` 与 `0.4.0-alpha.2` 的接口和界面结构已核对；其他版本未逐一验证。
-- 场景渲染依赖浏览器的 WebGL 支持。异常时关闭场景播放并刷新页面，或暂时停用插件。
-
-## 安全与卸载
-
-- 在支持路由级认证的 DSH（如 `0.4.0-alpha.2`）中，HTTP 路由要求 DSH 的登录态（`auth: 'required'`）；`0.2.2-rc.3` 的旧版 `WebServer` 不支持该选项，安全边界见[版本兼容](#版本兼容)。工程路径经过 `realpath` 校验，拒绝路径穿越和符号链接逃逸；工程文件只读。
-- 不在仓库中保存壁纸、个人设置或登录凭据。
-- 在 DSH 的插件管理器中禁用或移除插件，然后刷新页面；背景和其样式层会被移除，DSH 原生背景恢复。
-- 本插件并非 Wallpaper Engine 或 DSH 的官方扩展；界面取色与场景引擎复刻借鉴了 Aula Hub 的公开可观察行为，相关研究笔记不随本仓库提供。
-
-## 开发与贡献
-
-代码以原生 ESM、React 客户端模块和 CSS 组织，无需安装第三方 npm 依赖：
+在仓库根目录使用插件管理器安装本地目录：
 
 ```text
-package.json / cordis.patch.yml  插件声明与 DSH 配置
-index.js                          Host 路由、设置持久化
-core.js                           Steam 库发现、工程扫描、路径安全
-client.js                         背景层、设置页、主题取色
-assets/scene.html                 WebGL 场景宿主
-assets/engine/                    webwallgl 浏览器引擎
-locale/                           中英文界面文案
-scripts/                          无 Wallpaper Engine 也可运行的验证
+plugin_manager action=install_bundle target=D:\...\dsh-wallpaper-engine
 ```
 
-运行校验（需带有现代 `node` 可执行文件的 Windows 环境；在包含 `package.json` 的目录中执行）：
+或直接在 DSH 的 **插件 → 添加插件** 里选择本目录。
 
-```powershell
-node scripts/test-wallpaper-core.mjs
-node scripts/test-wallpaper-host.mjs
-node scripts/test-wallpaper-client.cjs
-node scripts/test-wallpaper-release.mjs
-```
+卸载/禁用后：`ctx.effect` 会注销路由与 locale 词条，React 卸载会移除 `body.dshwp-wallpaper-on` 类和壁纸层；DSH 原生背景恢复。
 
-测试会用临时目录和测试夹具模拟 Host 与客户端，不要求本机安装 Wallpaper Engine，不会修改真实壁纸配置。若使用 Electron 的 Node 运行时，可先设置 `$env:ELECTRON_RUN_AS_NODE='1'`，再以 `$env:DSH_NODE_EXECUTABLE` 指定的可执行文件运行脚本。
+## 开发与验证
 
-`v0.6.0` 的兼容验证覆盖了 `0.2.2-rc.3` 隔离运行时和 `0.4.x` 接口核对，并按 Aula Hub 2.9.0 的 `createScene`/`renderDpr` 路径完成了无交互场景播放的接口桩测试与本机真实场景的 WebGL 出帧验证。加载链路回归中，扫描 TTL 过期后读取已知工程只用了约 8 ms（未触发整库重扫），Pixels 场景通过真实插件路由约 1.0 s 到达 `ready`；139 MB、336 MB、343 MB 场景包的 `ready` 时间约为 2.4–2.8 秒。没有改动日常使用的 profile 或壁纸设置。
+- Host 扫描逻辑在 `core.js`，可独立测试。
+- 场景控制台属性解析、值规范化与条件判断在 `controls.js`。
+- 场景页在 `assets/scene.html`，引擎文件在 `assets/engine/`。
+- 场景页复刻 Aula Hub 2.9.0 从 `main.jsc` 常量池还原出的包装页逻辑：使用 `createScene` 场景播放运行时、`renderDpr` 保清晰度、350 ms 防抖的 DPR 重挂载，以及 `ready`/`pong`/`error`、`pause`/`resume`/`fps` 消息。已用本机真实场景工程在 Edge/WebGL 中验证到 `ready` 和非空画布输出，另有无依赖墙纸文件的接口桩测试。
+- 加载链路回归由 [`scripts/scene_plugin_host_probe.mjs`](../../scripts/scene_plugin_host_probe.mjs) 覆盖：它挂载真实 `index.js` 的全部资源路由，在扫描 TTL 过期后读取已知工程，并通过插件路由加载 Pixels 场景。实测已知工程请求约 8 ms、场景约 1.0 s 进入 `ready`；139 MB、336 MB、343 MB 场景包在独立包装页测试中的 `ready` 时间约为 2.4–2.8 秒。
+- 场景自定义控制台由 [`scripts/test_controls.mjs`](../../scripts/test_controls.mjs) 和 [`scripts/scene_controls_host_test.mjs`](../../scripts/scene_controls_host_test.mjs) 覆盖：属性类型/默认值/条件、按壁纸 ID 的读写、值范围校验、重置和非法输入。真实 WebGL 场景中通过 `scene-controls` 消息应用属性后画面发生变化，验证了热更新链路。
+- 客户端设置页与背景层在 `client.js`。
+- 插件入口是 `index.js`；DSH 兼容范围由 `engines.dsh` 声明：`>=0.2.2-rc.3 <0.2.3-0 || >=0.4.0-alpha.2 <0.5.0`。已核对并验证 `0.2.2-rc.3`（隔离运行时的设置页、视频/场景背景、扫描/设置 API 与取色）和 `0.4.0-alpha.2` 系列（含 `0.4.1-alpha.1` 的接口核对）。`0.2.2-rc.3` 没有右侧会话环境面板，相关着色规则不会命中；其他版本未逐一实机验证。
+- 修改 `client.js` 后，如果没有运行前端 `pnpm run dev:web` 监听，DSH 已打开页面不会自动刷新客户端 bundle；需要按一次 `F5` / 重新加载页面（或重启 DSH）再检查。
 
-修改 `client.js` 或在本地目录直接改文件后，请禁用再启用插件并重新加载页面。若开发环境运行了 `pnpm run dev:web`，观察热更新是否生效，再决定是否刷新。
+## 许可
 
-## 许可与鸣谢
-
-本插件代码以 [MIT License](LICENSE) 发布。场景渲染使用未修改的 [webwallgl 3.0.2](https://github.com/oneincase/webwallgl)，其 MIT 许可及署名见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。DeepSeek Harness 及 [Wallpaper Engine](https://store.steampowered.com/app/431960/Wallpaper_Engine/?l=schinese) 的版权、商标与许可归各自所有者，Wallpaper Engine 本体需在 Steam 单独购买；本仓库不包含其源代码或分发文件。
+本插件代码为 MIT。`webwallgl` 的 MIT 许可与署名见 `THIRD_PARTY_LICENSES.md`。

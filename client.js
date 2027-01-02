@@ -54,6 +54,25 @@ window.__ModuleLoader__.load({
       backgroundBlur: 'Background blur',
       backgroundBlurHint: 'Softens wallpaper detail so foreground text stays readable.',
       monetHint: 'The composer, New Session button, and any available environment or file cards are tinted from the current wallpaper preview; text contrast is checked against the active theme.',
+      controlsTitle: 'Wallpaper console',
+      controlsHint: 'Changes are saved for this wallpaper only and applied to the scene in real time.',
+      controlsEmpty: 'This scene does not declare customizable properties.',
+      controlsUnsupported: 'This property type is controlled by the wallpaper and is not editable here.',
+      controlsReset: 'Reset this wallpaper',
+      controlsResetDone: 'Defaults restored',
+      controlsLoading: 'Loading scene controls…',
+      controlsLoadFailed: 'Could not load scene controls.',
+      controlsChanged: '{count} changed',
+      controlsDefault: 'Default',
+      controlsGroup_camera: 'Camera / view',
+      controlsGroup_audio: 'Audio response',
+      controlsGroup_text: 'Text',
+      controlsGroup_mouse: 'Mouse',
+      controlsGroup_music: 'Music',
+      controlsGroup_general: 'General',
+      controlsApplyError: 'Could not save scene controls.',
+      controlsNoLive: 'Scene playback is off; changes will apply the next time it plays.',
+      controlsGroupMore: 'Other',
       footnote: 'Everything runs locally. Wallpaper Engine projects are read-only; the Windows desktop wallpaper is never changed.',
     }
 
@@ -93,6 +112,25 @@ window.__ModuleLoader__.load({
       backgroundBlur: '背景模糊',
       backgroundBlurHint: '柔化壁纸细节，让前景文字更清晰。',
       monetHint: '对话框、新会话按钮以及当前版本提供的环境与文件卡片会从当前壁纸预览自动提取莫奈式配色，并按主题文字颜色校验对比度。',
+      controlsTitle: '壁纸自定义控制台',
+      controlsHint: '只修改当前壁纸的配置，实时应用到场景画面。',
+      controlsEmpty: '这个场景没有声明可自定义的属性。',
+      controlsUnsupported: '该属性由壁纸内部逻辑控制，不能在这里编辑。',
+      controlsReset: '恢复此壁纸默认值',
+      controlsResetDone: '已恢复默认值',
+      controlsLoading: '正在读取场景控制项…',
+      controlsLoadFailed: '读取场景控制项失败。',
+      controlsChanged: '{count} 项已修改',
+      controlsDefault: '默认值',
+      controlsGroup_camera: '画面镜头',
+      controlsGroup_audio: '音频感应',
+      controlsGroup_text: '文字',
+      controlsGroup_mouse: '鼠标',
+      controlsGroup_music: '音乐',
+      controlsGroup_general: '通用',
+      controlsApplyError: '保存场景控制项失败。',
+      controlsNoLive: '场景播放已关闭，修改会在下次播放时应用。',
+      controlsGroupMore: '其他设置',
       footnote: '全部在本地运行，对 Wallpaper Engine 工程只读，不会修改 Windows 桌面壁纸。',
     }
 
@@ -151,6 +189,12 @@ window.__ModuleLoader__.load({
       let hydrating = null
       let configDirty = false
       let saveTimer = 0
+      let controlsProjectId = ''
+      let controlsProperties = []
+      let controlsValues = {}
+      let controlsLoading = false
+      let controlsError = ''
+      let controlsRequest = 0
       const listeners = new Set()
       let snapshot = build()
 
@@ -181,6 +225,11 @@ window.__ModuleLoader__.load({
           attempt,
           item,
           sceneFallback,
+          controlsLoading,
+          controlsError,
+          controlsProjectId,
+          controlsProperties,
+          controlsValues,
           // On a scene failure Aula keeps the wallpaper visible by switching
           // to the stored still/preview image. Do the same when we have a
           // preview; the error banner and Retry action stay available.
@@ -225,6 +274,80 @@ window.__ModuleLoader__.load({
             body: JSON.stringify(payload),
           }).catch(() => {})
         }, 180)
+      }
+
+      function controlsPayload() {
+        return {
+          loading: controlsLoading,
+          error: controlsError,
+          projectId: controlsProjectId,
+          properties: controlsProperties,
+          values: controlsValues,
+        }
+      }
+
+      async function loadControls(projectId) {
+        if (!projectId) return null
+        if (controlsProjectId === projectId && controlsProperties.length > 0 && !controlsError && !controlsLoading) return controlsPayload()
+        const request = ++controlsRequest
+        controlsProjectId = projectId
+        controlsProperties = []
+        controlsValues = {}
+        controlsError = ''
+        controlsLoading = true
+        publish()
+          try {
+            const response = await fetch('/dsh-wallpaper/api/scene-controls/' + encodeURIComponent(projectId), {
+            cache: 'no-store',
+            credentials: 'same-origin',
+          })
+            if (!response.ok) throw new Error('HTTP ' + response.status)
+            const data = await response.json()
+            if (request !== controlsRequest || config.projectId !== projectId) return null
+          controlsProperties = Array.isArray(data.properties) ? data.properties : []
+          controlsValues = data.stored && typeof data.stored === 'object' ? data.stored : {}
+          controlsLoading = false
+          publish()
+          return controlsPayload()
+        } catch (error) {
+          if (request !== controlsRequest || config.projectId !== projectId) return null
+          controlsLoading = false
+          controlsError = String((error && error.message) || error)
+          publish()
+          return controlsPayload()
+        }
+      }
+
+      async function saveControls(projectId, values) {
+        if (!projectId) return false
+        const request = ++controlsRequest
+        controlsProjectId = projectId
+        controlsValues = { ...values }
+        controlsError = ''
+        publish()
+        try {
+          const response = await fetch('/dsh-wallpaper/api/scene-controls/' + encodeURIComponent(projectId), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ values }),
+          })
+          if (!response.ok) throw new Error('HTTP ' + response.status)
+          const data = await response.json()
+          if (request !== controlsRequest || config.projectId !== projectId) return false
+          controlsProperties = Array.isArray(data.properties) ? data.properties : controlsProperties
+          controlsValues = data.stored && typeof data.stored === 'object' ? data.stored : values
+          controlsLoading = false
+          controlsError = ''
+          publish()
+          return true
+        } catch (error) {
+          if (request !== controlsRequest || config.projectId !== projectId) return false
+          controlsLoading = false
+          controlsError = String((error && error.message) || error)
+          publish()
+          return false
+        }
       }
 
       function commit() {
@@ -348,6 +471,9 @@ window.__ModuleLoader__.load({
           config = { ...config, backgroundBlur: clampBackgroundBlur(value) }
           commit()
         },
+        loadControls,
+        saveControls,
+        controlsPayload,
         retry() {
           loadError = ''
           attempt += 1
@@ -380,6 +506,74 @@ window.__ModuleLoader__.load({
         for (const [name, value] of Object.entries(params)) text = text.replaceAll('{' + name + '}', String(value))
       }
       return text
+    }
+
+    function colorToHex(value) {
+      const parts = String(value || '').trim().split(/\s+/).map(Number)
+      if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part))) return '#ffffff'
+      return '#' + parts.map((part) => {
+        const n = Math.max(0, Math.min(255, Math.round(part * 255)))
+        return n.toString(16).padStart(2, '0')
+      }).join('')
+    }
+
+    function hexToColor(value) {
+      const text = String(value || '').trim()
+      if (!/^#[0-9a-f]{6}$/i.test(text)) return null
+      return [1, 3, 5].map((index) => Math.round(parseInt(text.slice(index, index + 2), 16) / 255 * 1000) / 1000).join(' ')
+    }
+
+    function sameValue(left, right) {
+      return JSON.stringify(left) === JSON.stringify(right)
+    }
+
+    function propertyCondition(definition, values) {
+      const expression = definition && definition.condition
+      if (!expression) return true
+      // The condition is a small sandbox expression from the wallpaper
+      // project. Only identifiers, literals and comparison/logical operators
+      // are turned into values; anything else keeps the control visible.
+      let js = ''
+      let index = 0
+      const source = String(expression).replace(/\.value\b/g, '.__dshValue')
+      while (index < source.length) {
+        const ch = source[index]
+        if (/\s/.test(ch)) { index++; continue }
+        if ('()!&|<>='.includes(ch)) { js += ch; index++; continue }
+        if (ch === "'" || ch === '"') {
+          let end = index + 1
+          while (end < source.length && source[end] !== ch) {
+            if (source[end] === '\\') end++
+            end++
+          }
+          if (end >= source.length) return true
+          const literal = source.slice(index, end + 1)
+          if (/[^\x20-\x7e]/.test(literal)) return true
+          const quoted = literal.slice(1, -1).replace(/\\(?![\\'"])/g, '\\\\')
+          js += quoted === literal.slice(1, -1) ? literal : JSON.stringify(quoted.replace(/\\'/g, "'").replace(/\\"/g, '"'))
+          index = end + 1
+          continue
+        }
+        const match = /^(true|false|null|-?\d+(?:\.\d+)?|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)/.exec(source.slice(index))
+        if (!match) return true
+        const token = match[0]
+        index += token.length
+        if (token === 'true' || token === 'false' || token === 'null' || /^-?\d/.test(token)) {
+          js += token
+        } else if (token.includes('.__dshValue')) {
+          const name = token.replace(/\.__dshValue$/, '')
+          js += '__v(' + JSON.stringify(name) + ')'
+        } else {
+          js += token
+        }
+      }
+      try {
+        const lookup = (name) => values && Object.prototype.hasOwnProperty.call(values, name)
+          ? values[name]
+          : undefined
+        const wrapped = js.replace(/([A-Za-z_$][\w$]*)\.__dshValue\b/g, (whole, name) => '__v(' + JSON.stringify(name) + ')')
+        return Function('__v', 'return (' + wrapped + ') === true')(lookup)
+      } catch { return true }
     }
 
     // Soft, theme-aware Monet tint for the composer: colors come from the
@@ -735,6 +929,20 @@ body.dshwp-wallpaper-on [data-slot="sidebar.session.action"] button {
 .dshwp-tab.is-active { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 11%, transparent); color: var(--dsw-alias-brand-primary); }
 .dshwp-tab__count { font-size: 11px; line-height: 16px; opacity: 0.72; font-variant-numeric: tabular-nums; }
 .dshwp-hint-line { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dshwp-controls { gap: 12px; }
+.dshwp-controls__toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dshwp-controls__group { display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.dshwp-controls__group:first-of-type { padding-top: 0; border-top: 0; }
+.dshwp-controls__group-title { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); letter-spacing: 0.02em; }
+.dshwp-control-row { align-items: flex-start; padding-top: 0 !important; border-top: 0 !important; }
+.dshwp-control-row__input { flex: 0 0 auto; max-width: 58%; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.dshwp-control-row__input .dshwp-input { box-sizing: border-box; min-height: 32px; max-width: 220px; padding: 4px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; }
+.dshwp-control-row__input .dshwp-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.dshwp-select { min-width: 120px; }
+.dshwp-color { display: inline-flex; align-items: center; gap: 8px; }
+.dshwp-color__picker { width: 44px; height: 32px; padding: 2px; cursor: pointer; }
+.dshwp-color__value { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.dshwp-controls__footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--dsw-alias-border-l1); }
 .dshwp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; align-items: start; }
 .dshwp-card { min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; transition: border-color 160ms ease; }
 .dshwp-card:hover { border-color: var(--dsw-alias-border-l2); }
@@ -821,6 +1029,157 @@ body.dshwp-wallpaper-on [data-slot="sidebar.session.action"] button {
           }, active ? t('inUse') : t('use'))))
     }
 
+    function SceneControls({ store, ctx, snap }) {
+      const t = useLocale(ctx)
+      const item = snap.item
+      const isScene = Boolean(item && item.kind === 'scene')
+      const [open, setOpen] = React.useState(true)
+      React.useEffect(() => {
+        if (isScene && item) store.loadControls(item.id).catch(() => {})
+      }, [isScene, item && item.id, store])
+      const properties = snap.controlsProperties || []
+      const values = snap.controlsValues || {}
+      const visibleGroups = {}
+      const groupOrder = ['camera', 'audio', 'text', 'mouse', 'music', 'general', 'more']
+      for (const definition of properties) {
+        if (!propertyCondition(definition, values)) continue
+        const group = groupOrder.includes(definition.group) ? definition.group : 'general'
+        if (!visibleGroups[group]) visibleGroups[group] = []
+        visibleGroups[group].push(definition)
+      }
+      const changedCount = properties.filter((definition) => Object.prototype.hasOwnProperty.call(values, definition.name)
+        && !sameValue(values[definition.name], definition.default)).length
+
+      const setValue = (definition, rawValue) => {
+        if (!isScene || !item) return
+        const next = { ...values, [definition.name]: rawValue }
+        store.saveControls(item.id, next).catch(() => {})
+      }
+      const reset = () => {
+        if (!isScene || !item) return
+        store.saveControls(item.id, {}).catch(() => {})
+      }
+      const renderInput = (definition) => {
+        const value = Object.prototype.hasOwnProperty.call(values, definition.name) ? values[definition.name] : definition.default
+        if (definition.type === 'bool') {
+          return h(Switch, {
+            checked: value === true,
+            label: definition.text,
+            onChange: (next) => setValue(definition, next),
+          })
+        }
+        if (definition.type === 'slider') {
+          const number = Number(value)
+          return h('div', { className: 'dshwp-slider' },
+            h('input', {
+              type: 'range',
+              className: 'dshwp-slider__input',
+              min: definition.min,
+              max: definition.max,
+              step: definition.step,
+              value: Number.isFinite(number) ? number : definition.default,
+              'aria-label': definition.text,
+              'aria-valuetext': String(value),
+              onChange: (event) => setValue(definition, Number(event.target.value)),
+            }),
+            h('span', { className: 'dshwp-slider__value', 'aria-hidden': 'true' }, String(value)))
+        }
+        if (definition.type === 'combo') {
+          return h('select', {
+            className: 'dshwp-input dshwp-select',
+            'aria-label': definition.text,
+            value: String(value === undefined ? definition.default : value),
+            onChange: (event) => setValue(definition, event.target.value),
+          }, definition.options.map((option) => h('option', {
+            key: String(option.value),
+            value: String(option.value),
+          }, option.label || String(option.value))))
+        }
+        if (definition.type === 'color') {
+          return h('div', { className: 'dshwp-color' },
+            h('input', {
+              type: 'color',
+              className: 'dshwp-input dshwp-color__picker',
+              'aria-label': definition.text,
+              value: colorToHex(value),
+              onChange: (event) => {
+                const next = hexToColor(event.target.value)
+                if (next !== null) setValue(definition, next)
+              },
+            }),
+            h('code', { className: 'dshwp-color__value' }, String(value)))
+        }
+        if (definition.type === 'textinput') {
+          return h('input', {
+            type: 'text',
+            className: 'dshwp-input',
+            maxLength: 300,
+            'aria-label': definition.text,
+            value: String(value === undefined ? definition.default : value),
+            onChange: (event) => setValue(definition, String(event.target.value)),
+          })
+        }
+        return h('span', { className: 'dshwp-option__hint' }, t('controlsUnsupported'))
+      }
+
+      let body
+      if (!isScene) {
+        body = null
+      } else if (snap.controlsLoading) {
+        body = h('p', { className: 'dshwp-hint-line' }, t('controlsLoading'))
+      } else if (snap.controlsError) {
+        body = h('div', { className: 'dshwp-banner is-error', role: 'alert' },
+          h('span', null, t('controlsLoadFailed')),
+          h('button', {
+            type: 'button',
+            className: 'dshwp-btn',
+            onClick: () => store.loadControls(item.id).catch(() => {}),
+          }, t('retry')))
+      } else if (properties.length === 0) {
+        body = h('p', { className: 'dshwp-hint-line' }, t('controlsEmpty'))
+      } else {
+        body = h(React.Fragment, null,
+          groupOrder.map((group) => {
+            const defs = visibleGroups[group]
+            if (!defs || defs.length === 0) return null
+            return h('div', { className: 'dshwp-controls__group', key: group },
+              h('div', { className: 'dshwp-controls__group-title' }, t('controlsGroup_' + group)),
+              defs.map((definition) => {
+                const value = Object.prototype.hasOwnProperty.call(values, definition.name) ? values[definition.name] : definition.default
+                return h('div', { className: 'dshwp-option dshwp-control-row', key: definition.name },
+                  h('div', { className: 'dshwp-option__text' },
+                    h('div', { className: 'dshwp-option__label' }, definition.text || definition.name),
+                    h('div', { className: 'dshwp-option__hint' },
+                      definition.name + (sameValue(value, definition.default) ? '' : ' · ' + translate(t, 'controlsChanged', { count: 1 })))),
+                  h('div', { className: 'dshwp-control-row__input' }, renderInput(definition)))
+              }))
+          }),
+          h('div', { className: 'dshwp-controls__footer' },
+            h('span', { className: 'dshwp-hint-line' },
+              changedCount > 0 ? translate(t, 'controlsChanged', { count: changedCount }) : t('controlsHint')),
+            h('button', {
+              type: 'button',
+              className: 'dshwp-btn',
+              disabled: changedCount === 0,
+              onClick: reset,
+            }, t('controlsReset'))))
+      }
+
+      if (!isScene) return null
+      return h('section', { className: 'dshwp-panel dshwp-options dshwp-controls', 'aria-label': t('controlsTitle') },
+        h('button', {
+          type: 'button',
+          className: 'dshwp-controls__toggle',
+          'aria-expanded': open ? 'true' : 'false',
+          onClick: () => setOpen(!open),
+        },
+        h('span', { className: 'dshwp-option__label' }, t('controlsTitle')),
+        h('span', { className: 'dshwp-hint-line' }, open ? '−' : '+')),
+        h('p', { className: 'dshwp-hint-line' }, t('controlsHint')),
+        !snap.sceneLive ? h('p', { className: 'dshwp-hint-line' }, t('controlsNoLive')) : null,
+        open ? body : null)
+    }
+
     function Backdrop({ store }) {
       const snap = useStore(store)
       const videoRef = React.useRef(null)
@@ -841,6 +1200,46 @@ body.dshwp-wallpaper-on [data-slot="sidebar.session.action"] button {
 
       const sceneLive = Boolean(item && item.kind === 'scene' && snap.sceneLive)
       const scenePlaying = sceneLive && !snap.loadError
+
+      React.useEffect(() => {
+        if (!item || item.kind !== 'scene') return undefined
+        store.loadControls(item.id).catch(() => {})
+        return undefined
+      }, [item && item.id, item && item.kind, store])
+
+      React.useEffect(() => {
+        if (!scenePlaying) return
+        const frame = frameRef.current
+        if (!frame || !frame.contentWindow || !snap.controlsProperties || snap.controlsProperties.length === 0) return
+        const definitions = {}
+        for (const definition of snap.controlsProperties) {
+          const entry = {
+            type: definition.type,
+            value: definition.default,
+          }
+          for (const key of ['text', 'min', 'max', 'step', 'precision', 'fraction', 'options', 'order', 'condition']) {
+            if (definition[key] !== undefined) entry[key] = definition[key]
+          }
+          definitions[definition.name] = entry
+        }
+        frame.contentWindow.postMessage({
+          source: 'dsh-wallpaper-host',
+          type: 'scene-controls',
+          definitions,
+          values: snap.controlsValues || {},
+        }, window.location.origin)
+      }, [scenePlaying, item && item.id, snap.controlsProjectId, snap.controlsProperties, snap.attempt])
+
+      React.useEffect(() => {
+        if (!scenePlaying) return
+        const frame = frameRef.current
+        if (!frame || !frame.contentWindow || !snap.controlsProperties || snap.controlsProperties.length === 0) return
+        frame.contentWindow.postMessage({
+          source: 'dsh-wallpaper-host',
+          type: 'properties',
+          values: snap.controlsValues || {},
+        }, window.location.origin)
+      }, [scenePlaying, item && item.id, snap.controlsValues])
 
       React.useEffect(() => {
         if (!visible || !item) return undefined
@@ -1133,6 +1532,7 @@ body.dshwp-wallpaper-on {
                 disabled: !hasScene,
                 onClick: () => store.setFps(value),
               }, String(value)))))),
+        h(SceneControls, { store, ctx, snap }),
         h('section', { className: 'dshwp-panel dshwp-options dshwp-appearance', 'aria-label': t('appearanceTitle') },
           h('div', { className: 'dshwp-option__label' }, t('appearanceTitle')),
           h('div', { className: 'dshwp-option dshwp-option--slider' },

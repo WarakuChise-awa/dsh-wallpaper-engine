@@ -32,6 +32,7 @@
       var fps = Math.max(15, Math.min(60, Math.round(Number(query.get('fps'))) || 30));
       var autoQuality = true;
       var dpr = window.devicePixelRatio || 1;
+      var controlsReady = false;
 
       function post(state, message) {
         try {
@@ -57,12 +58,16 @@
 
       var WP = globalThis.WebWallGL;
       var instance;
+      var propertyDeclarations = null;
+      var storedProperties = null;
+      var propertyTimer = null;
       try {
         instance = WP.createScene(document.getElementById('wp'), {
           fit: 'cover',
           fps: fps,
           autoQuality: autoQuality,
           renderDpr: dpr,
+          properties: propertyDeclarations || {},
         });
       } catch (err) {
         post('error', String((err && err.message) || err).slice(0, 200));
@@ -92,8 +97,24 @@
         hostOrigin,
       ).href;
 
+      function applySceneProperties() {
+        if (!propertyDeclarations || !instance || typeof instance.setProperties !== 'function') return;
+        try {
+          instance.setProperties({ __dshwpDeclarations: propertyDeclarations });
+          if (storedProperties && Object.keys(storedProperties).length) {
+            instance.setProperties(storedProperties);
+          }
+          controlsReady = true;
+          post('properties', 'applied');
+        } catch (err) {
+          post('properties', 'error:' + String((err && err.message) || err).slice(0, 160));
+        }
+      }
       instance.load(WP.httpSource(base)).then(function () {
         post('ready');
+        applySceneProperties();
+        if (propertyTimer) clearTimeout(propertyTimer);
+        propertyTimer = setTimeout(applySceneProperties, 0);
       }).catch(function (err) {
         post('error', String((err && err.message) || err).slice(0, 200));
       });
@@ -105,6 +126,14 @@
         try {
           if (data.type === 'pause') instance.pause();
           else if (data.type === 'resume') instance.resume();
+          else if (data.type === 'scene-controls' && data.definitions && typeof data.definitions === 'object') {
+            propertyDeclarations = data.definitions;
+            storedProperties = data.values && typeof data.values === 'object' ? data.values : {};
+            applySceneProperties();
+          } else if (data.type === 'properties' && data.values && typeof data.values === 'object') {
+            storedProperties = { ...(storedProperties || {}), ...data.values };
+            applySceneProperties();
+          }
           else if (data.type === 'fps' && Number(data.fps)) {
             fps = Math.max(15, Math.min(60, Math.round(Number(data.fps)) || 30));
             instance.setFps(fps);

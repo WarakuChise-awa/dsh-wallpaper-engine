@@ -11,6 +11,12 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { publicScan, resolveInside, scanWallpapers } from './core.js'
+import {
+  changedPropertyValues,
+  cleanProjectId,
+  extractSceneProperties,
+  normalizePropertyValues,
+} from './controls.js'
 
 export const name = 'dsh-wallpaper-engine'
 export const inject = ['webServer']
@@ -22,6 +28,8 @@ const ROUTE_PREFIX = '/dsh-wallpaper'
 const SCAN_TTL_MS = 20_000
 const SETTINGS_FILE = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'wallpaper-engine.json')
 const SETTINGS_BODY_LIMIT = 16 * 1024
+const SCENE_SETTINGS_DIR = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'wallpaper-scenes')
+const SCENE_SETTINGS_BODY_LIMIT = 64 * 1024
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -191,6 +199,35 @@ async function writeSavedSettings(settings) {
   }
 }
 
+function sceneSettingsPath(id) {
+  return path.join(SCENE_SETTINGS_DIR, `${id}.json`)
+}
+
+async function readScenePropertyFile(id) {
+  try {
+    const parsed = JSON.parse(await fsp.readFile(sceneSettingsPath(id), 'utf8'))
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.values && typeof parsed.values === 'object'
+      ? parsed.values
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+async function writeScenePropertyFile(id, values) {
+  await fsp.mkdir(SCENE_SETTINGS_DIR, { recursive: true })
+  const body = JSON.stringify({ version: 1, projectId: id, values }, null, 2)
+  const target = sceneSettingsPath(id)
+  const temporary = `${target}.${process.pid}.tmp`
+  await fsp.writeFile(temporary, body, 'utf8')
+  try {
+    await fsp.rename(temporary, target)
+  } catch {
+    await fsp.writeFile(target, body, 'utf8')
+    await fsp.rm(temporary, { force: true }).catch(() => {})
+  }
+}
+
 function readRequestBody(req, limit) {
   return new Promise((resolve, reject) => {
     let size = 0
@@ -286,6 +323,28 @@ export function apply(ctx) {
     return { id, project }
   }
 
+  async function readProjectJson(prepared) {
+    try {
+      const file = await resolveInside(prepared.project.dir, 'project.json')
+      if (!file) return null
+      return JSON.parse(await fsp.readFile(file, 'utf8'))
+    } catch {
+      return null
+    }
+  }
+
+  async function sceneControlsPayload(id, prepared, storedRaw) {
+    const projectJson = await readProjectJson(prepared)
+    const properties = extractSceneProperties(projectJson)
+    const stored = normalizePropertyValues(properties, storedRaw)
+    return {
+      projectId: id,
+      properties,
+      stored,
+      changed: changedPropertyValues(properties, stored),
+    }
+  }
+
   const register = (route) => ctx.effect(() => ctx.webServer.register({ auth: 'required', ...route }))
 
   register({
@@ -341,6 +400,66 @@ export function apply(ctx) {
           scanTtlMs: SCAN_TTL_MS,
         },
       })
+    },
+  })
+
+  register({
+    kind: 'prefix',
+    path: `${ROUTE_PREFIX}/api/scene-controls`,
+    handler: async (req, res) => {
+      const method = String(req.method || 'GET').toUpperCase()
+      try {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        const rawId = decodeSegment(url.pathname.slice(`${ROUTE_PREFIX}/api/scene-controls/`.length).replace(/\/+$/, ''))
+        const id = cleanProjectId(rawId)
+        if (!id) {
+          sendJson(res, 400, { ok: false, error: 'Invalid wallpaper id' })
+          return
+        }
+        const prepared = await prepareProject(id)
+        if (!prepared?.project || prepared.project.kind !== 'scene') {
+          sendJson(res, 404, { ok: false, error: 'Scene not found' })
+          return
+        }
+        if (method === 'GET' || method === 'HEAD') {
+          const payload = await sceneControlsPayload(id, prepared, await readScenePropertyFile(id))
+          sendJson(res, 200, { ok: true, ...payload })
+          return
+        }
+        if (method !== 'POST') {
+          sendJson(res, 405, { ok: false, error: 'Method not allowed' }, { Allow: 'GET, HEAD, POST' })
+          return
+        }
+        const text = await readRequestBody(req, SCENE_SETTINGS_BODY_LIMIT)
+        let parsed
+        try { parsed = JSON.parse(text) } catch {
+          sendJson(res, 400, { ok: false, error: 'Invalid JSON body' })
+          return
+        }
+        const valuesInput = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed.values && typeof parsed.values === 'object' && !Array.isArray(parsed.values) ? parsed.values : parsed)
+          : null
+        if (!valuesInput) {
+          sendJson(res, 400, { ok: false, error: 'Invalid scene values' })
+          return
+        }
+        const projectJson = await readProjectJson(prepared)
+        const definitions = extractSceneProperties(projectJson)
+        const values = normalizePropertyValues(definitions, valuesInput)
+        await writeScenePropertyFile(id, values)
+        sendJson(res, 200, {
+          ok: true,
+          projectId: id,
+          properties: definitions,
+          stored: values,
+          changed: changedPropertyValues(definitions, values),
+        })
+      } catch (error) {
+        sendJson(res, Number(error?.statusCode) || 500, {
+          ok: false,
+          error: String(error?.message || error).slice(0, 240),
+        })
+      }
     },
   })
 
