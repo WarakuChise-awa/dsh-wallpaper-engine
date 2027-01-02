@@ -21,9 +21,9 @@
 - 按画面镜头、音频感应、文字、鼠标、音乐和通用设置分组；
 - 支持属性条件显示、当前修改数量状态和「恢复此壁纸默认值」；
 - 每个属性按场景壁纸 ID 单独保存到 `$DSH_HOME/wallpaper-scenes/<id>.json`，切换壁纸时恢复各自的配置；
-- 修改实时通过 `postMessage` 发送给场景 iframe，由 `webwallgl.setProperties()` 重新应用图层、着色器和脚本属性，不重新加载 `scene.pkg`，也不写回工程文件。
+- 修改通过 `postMessage` 发送给场景 iframe；场景页销毁旧实例，并把用户值合并进项目元数据后重新创建渲染器，避免 `webwallgl 3.0.2` 的 `setProperties()` 热更新破坏复杂场景图层。不会写回工程文件。
 
-只展示 `webwallgl` 能热更新的五类属性；资源选择器、只读文字、分组标题等不会作为可编辑控件。
+只展示五种可编辑属性；`text`/`group` 类型的 HTML 说明、资源选择器和只读分组不会成为控件，说明文字也不会被当作文本值编辑。
 
 ## 它复刻了什么
 
@@ -84,7 +84,7 @@ plugin_manager action=install_bundle target=D:\...\dsh-wallpaper-engine
 - 场景页在 `assets/scene.html`，引擎文件在 `assets/engine/`。
 - 场景页复刻 Aula Hub 2.9.0 从 `main.jsc` 常量池还原出的包装页逻辑：使用 `createScene` 场景播放运行时、`renderDpr` 保清晰度、350 ms 防抖的 DPR 重挂载，以及 `ready`/`pong`/`error`、`pause`/`resume`/`fps` 消息。已用本机真实场景工程在 Edge/WebGL 中验证到 `ready` 和非空画布输出，另有无依赖墙纸文件的接口桩测试。
 - 加载链路回归由 [`scripts/scene_plugin_host_probe.mjs`](../../scripts/scene_plugin_host_probe.mjs) 覆盖：它挂载真实 `index.js` 的全部资源路由，在扫描 TTL 过期后读取已知工程，并通过插件路由加载 Pixels 场景。实测已知工程请求约 8 ms、场景约 1.0 s 进入 `ready`；139 MB、336 MB、343 MB 场景包在独立包装页测试中的 `ready` 时间约为 2.4–2.8 秒。
-- 场景自定义控制台由 [`scripts/test_controls.mjs`](../../scripts/test_controls.mjs) 和 [`scripts/scene_controls_host_test.mjs`](../../scripts/scene_controls_host_test.mjs) 覆盖：属性类型/默认值/条件、按壁纸 ID 的读写、值范围校验、重置和非法输入。真实 WebGL 场景中通过 `scene-controls` 消息应用属性后画面发生变化，验证了热更新链路。
+- 场景自定义控制台由 [`scripts/test_controls.mjs`](../../scripts/test_controls.mjs) 和 [`scripts/scene_controls_host_test.mjs`](../../scripts/scene_controls_host_test.mjs) 覆盖：属性类型/默认值/条件、按壁纸 ID 的读写、值范围校验、重置和非法输入。真实 WebGL 场景中通过 `scene-controls` 消息应用属性后触发完整场景重载，并验证了重载完成（`ready`/`properties applied`）。
 - 客户端设置页与背景层在 `client.js`。
 - 插件入口是 `index.js`；DSH 兼容范围由 `engines.dsh` 声明：`>=0.2.2-rc.3 <0.2.3-0 || >=0.4.0-alpha.2 <0.5.0`。已核对并验证 `0.2.2-rc.3`（隔离运行时的设置页、视频/场景背景、扫描/设置 API 与取色）和 `0.4.0-alpha.2` 系列（含 `0.4.1-alpha.1` 的接口核对）。`0.2.2-rc.3` 没有右侧会话环境面板，相关着色规则不会命中；其他版本未逐一实机验证。
 - 修改 `client.js` 后，如果没有运行前端 `pnpm run dev:web` 监听，DSH 已打开页面不会自动刷新客户端 bundle；需要按一次 `F5` / 重新加载页面（或重启 DSH）再检查。

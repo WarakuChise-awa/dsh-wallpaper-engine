@@ -58,9 +58,15 @@
 
       var WP = globalThis.WebWallGL;
       var instance;
-      var propertyDeclarations = null;
-      var storedProperties = null;
-      var propertyTimer = null;
+      var propertyDeclarations = {};
+      var storedProperties = {};
+      var projectMetadata = null;
+      var loadedSource = null;
+      var rebuildTimer = null;
+      var rebuildBusy = false;
+      var pendingRebuild = false;
+      var booted = false;
+      var rendererError = false;
       try {
         instance = WP.createScene(document.getElementById('wp'), {
           fit: 'cover',
@@ -75,6 +81,7 @@
       }
 
       instance.on('error', function (err) {
+        rendererError = true;
         post('error', String((err && err.message) || err).slice(0, 200));
       });
 
@@ -97,24 +104,86 @@
         hostOrigin,
       ).href;
 
-      function applySceneProperties() {
-        if (!propertyDeclarations || !instance || typeof instance.setProperties !== 'function') return;
+      function buildProjectMetadata() {
+        var metadata = projectMetadata ? JSON.parse(JSON.stringify(projectMetadata)) : { general: { properties: {} } };
+        if (!metadata.general || typeof metadata.general !== 'object') metadata.general = {};
+        if (!metadata.general.properties || typeof metadata.general.properties !== 'object') metadata.general.properties = {};
+        var names = Object.keys(storedProperties || {});
+        for (var i = 0; i < names.length; i++) {
+          var name = names[i];
+          var current = metadata.general.properties[name] && typeof metadata.general.properties[name] === 'object'
+            ? metadata.general.properties[name]
+            : propertyDeclarations[name] || {};
+          var next = {};
+          var keys = Object.keys(current);
+          for (var k = 0; k < keys.length; k++) next[keys[k]] = current[keys[k]];
+          next.value = storedProperties[name];
+          metadata.general.properties[name] = next;
+        }
+        return metadata;
+      }
+
+      function sourceForProperties() {
+        var source = WP.httpSource(base);
+        source.project = function () { return Promise.resolve(buildProjectMetadata()); };
+        return source;
+      }
+
+      function rebuildSceneWithProperties() {
+        if (!booted || rendererError) return;
+        if (!loadedSource) return;
+        if (rebuildBusy) { pendingRebuild = true; return; }
+        rebuildBusy = true;
         try {
-          instance.setProperties({ __dshwpDeclarations: propertyDeclarations });
-          if (storedProperties && Object.keys(storedProperties).length) {
-            instance.setProperties(storedProperties);
-          }
-          controlsReady = true;
-          post('properties', 'applied');
+          try { instance.destroy(); } catch (_) {}
+          var container = document.getElementById('wp');
+          if (container) container.innerHTML = '';
+          instance = WP.createScene(container, {
+            fit: 'cover',
+            fps: fps,
+            autoQuality: autoQuality,
+            renderDpr: dpr,
+            properties: propertyDeclarations,
+          });
+          instance.on('error', function (err) {
+            rendererError = true;
+            post('error', String((err && err.message) || err).slice(0, 200));
+          });
+          window.__dshwpScene = instance;
+          instance.load(sourceForProperties()).then(function () {
+            rebuildBusy = false;
+            controlsReady = true;
+            post('properties', 'applied');
+            if (document.hidden && instance.pause) instance.pause();
+            if (pendingRebuild) {
+              pendingRebuild = false;
+              scheduleSceneRebuild();
+            }
+          }).catch(function (err) {
+            rebuildBusy = false;
+            post('error', String((err && err.message) || err).slice(0, 200));
+          });
         } catch (err) {
-          post('properties', 'error:' + String((err && err.message) || err).slice(0, 160));
+          rebuildBusy = false;
+          post('error', String((err && err.message) || err).slice(0, 200));
         }
       }
-      instance.load(WP.httpSource(base)).then(function () {
+
+      function scheduleSceneRebuild() {
+        if (rebuildTimer) clearTimeout(rebuildTimer);
+        rebuildTimer = setTimeout(function () {
+          rebuildTimer = null;
+          rebuildSceneWithProperties();
+        }, 100);
+      }
+      loadedSource = WP.httpSource(base);
+      loadedSource.project().then(function (value) {
+        if (value && typeof value === 'object') projectMetadata = value;
+      }).catch(function () {});
+      window.__dshwpScene = instance;
+      instance.load(loadedSource).then(function () {
+        booted = true;
         post('ready');
-        applySceneProperties();
-        if (propertyTimer) clearTimeout(propertyTimer);
-        propertyTimer = setTimeout(applySceneProperties, 0);
       }).catch(function (err) {
         post('error', String((err && err.message) || err).slice(0, 200));
       });
@@ -124,19 +193,19 @@
         var data = event.data || {};
         if (data.source && data.source !== 'dsh-wallpaper-host') return;
         try {
-          if (data.type === 'pause') instance.pause();
-          else if (data.type === 'resume') instance.resume();
+          if (data.type === 'pause') window.__dshwpScene?.pause();
+          else if (data.type === 'resume') window.__dshwpScene?.resume();
           else if (data.type === 'scene-controls' && data.definitions && typeof data.definitions === 'object') {
             propertyDeclarations = data.definitions;
             storedProperties = data.values && typeof data.values === 'object' ? data.values : {};
-            applySceneProperties();
+            if (Object.keys(storedProperties).length) scheduleSceneRebuild();
           } else if (data.type === 'properties' && data.values && typeof data.values === 'object') {
             storedProperties = { ...(storedProperties || {}), ...data.values };
-            applySceneProperties();
+            scheduleSceneRebuild();
           }
           else if (data.type === 'fps' && Number(data.fps)) {
             fps = Math.max(15, Math.min(60, Math.round(Number(data.fps)) || 30));
-            instance.setFps(fps);
+            window.__dshwpScene?.setFps(fps);
           } else if (data.type === 'ping') {
             var info = '';
             try {

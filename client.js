@@ -55,7 +55,7 @@ window.__ModuleLoader__.load({
       backgroundBlurHint: 'Softens wallpaper detail so foreground text stays readable.',
       monetHint: 'The composer, New Session button, and any available environment or file cards are tinted from the current wallpaper preview; text contrast is checked against the active theme.',
       controlsTitle: 'Wallpaper console',
-      controlsHint: 'Changes are saved for this wallpaper only and applied to the scene in real time.',
+      controlsHint: 'Settings are saved for this wallpaper and reloaded into the scene when changed.',
       controlsEmpty: 'This scene does not declare customizable properties.',
       controlsUnsupported: 'This property type is controlled by the wallpaper and is not editable here.',
       controlsReset: 'Reset this wallpaper',
@@ -72,6 +72,7 @@ window.__ModuleLoader__.load({
       controlsGroup_general: 'General',
       controlsApplyError: 'Could not save scene controls.',
       controlsNoLive: 'Scene playback is off; changes will apply the next time it plays.',
+      controlsReloading: 'Reloading scene…',
       controlsGroupMore: 'Other',
       footnote: 'Everything runs locally. Wallpaper Engine projects are read-only; the Windows desktop wallpaper is never changed.',
     }
@@ -113,7 +114,7 @@ window.__ModuleLoader__.load({
       backgroundBlurHint: '柔化壁纸细节，让前景文字更清晰。',
       monetHint: '对话框、新会话按钮以及当前版本提供的环境与文件卡片会从当前壁纸预览自动提取莫奈式配色，并按主题文字颜色校验对比度。',
       controlsTitle: '壁纸自定义控制台',
-      controlsHint: '只修改当前壁纸的配置，实时应用到场景画面。',
+      controlsHint: '只修改当前壁纸的配置，变更后重新加载该场景。',
       controlsEmpty: '这个场景没有声明可自定义的属性。',
       controlsUnsupported: '该属性由壁纸内部逻辑控制，不能在这里编辑。',
       controlsReset: '恢复此壁纸默认值',
@@ -130,6 +131,7 @@ window.__ModuleLoader__.load({
       controlsGroup_general: '通用',
       controlsApplyError: '保存场景控制项失败。',
       controlsNoLive: '场景播放已关闭，修改会在下次播放时应用。',
+      controlsReloading: '正在重新加载场景…',
       controlsGroupMore: '其他设置',
       footnote: '全部在本地运行，对 Wallpaper Engine 工程只读，不会修改 Windows 桌面壁纸。',
     }
@@ -194,6 +196,7 @@ window.__ModuleLoader__.load({
       let controlsValues = {}
       let controlsLoading = false
       let controlsError = ''
+      let controlsRevision = 0
       let controlsRequest = 0
       const listeners = new Set()
       let snapshot = build()
@@ -230,6 +233,7 @@ window.__ModuleLoader__.load({
           controlsProjectId,
           controlsProperties,
           controlsValues,
+          controlsRevision,
           // On a scene failure Aula keeps the wallpaper visible by switching
           // to the stored still/preview image. Do the same when we have a
           // preview; the error banner and Retry action stay available.
@@ -295,6 +299,7 @@ window.__ModuleLoader__.load({
         controlsValues = {}
         controlsError = ''
         controlsLoading = true
+        controlsRevision += 1
         publish()
           try {
             const response = await fetch('/dsh-wallpaper/api/scene-controls/' + encodeURIComponent(projectId), {
@@ -306,6 +311,7 @@ window.__ModuleLoader__.load({
             if (request !== controlsRequest || config.projectId !== projectId) return null
           controlsProperties = Array.isArray(data.properties) ? data.properties : []
           controlsValues = data.stored && typeof data.stored === 'object' ? data.stored : {}
+          controlsRevision += 1
           controlsLoading = false
           publish()
           return controlsPayload()
@@ -323,6 +329,7 @@ window.__ModuleLoader__.load({
         const request = ++controlsRequest
         controlsProjectId = projectId
         controlsValues = { ...values }
+        controlsRevision += 1
         controlsError = ''
         publish()
         try {
@@ -337,6 +344,7 @@ window.__ModuleLoader__.load({
           if (request !== controlsRequest || config.projectId !== projectId) return false
           controlsProperties = Array.isArray(data.properties) ? data.properties : controlsProperties
           controlsValues = data.stored && typeof data.stored === 'object' ? data.stored : values
+          controlsRevision += 1
           controlsLoading = false
           controlsError = ''
           publish()
@@ -1034,6 +1042,12 @@ body.dshwp-wallpaper-on [data-slot="sidebar.session.action"] button {
       const item = snap.item
       const isScene = Boolean(item && item.kind === 'scene')
       const [open, setOpen] = React.useState(true)
+      const [rebuilding, setRebuilding] = React.useState(false)
+      React.useEffect(() => {
+        if (!rebuilding) return undefined
+        const timer = window.setTimeout(() => setRebuilding(false), 2500)
+        return () => window.clearTimeout(timer)
+      }, [rebuilding])
       React.useEffect(() => {
         if (isScene && item) store.loadControls(item.id).catch(() => {})
       }, [isScene, item && item.id, store])
@@ -1047,16 +1061,22 @@ body.dshwp-wallpaper-on [data-slot="sidebar.session.action"] button {
         if (!visibleGroups[group]) visibleGroups[group] = []
         visibleGroups[group].push(definition)
       }
-      const changedCount = properties.filter((definition) => Object.prototype.hasOwnProperty.call(values, definition.name)
-        && !sameValue(values[definition.name], definition.default)).length
+      const changedCount = properties.filter((definition) => {
+        if (!Object.prototype.hasOwnProperty.call(values, definition.name)) return false
+        return definition.type === 'slider'
+          ? Number(values[definition.name]) !== Number(definition.default)
+          : String(values[definition.name]) !== String(definition.default)
+      }).length
 
       const setValue = (definition, rawValue) => {
         if (!isScene || !item) return
         const next = { ...values, [definition.name]: rawValue }
+        setRebuilding(true)
         store.saveControls(item.id, next).catch(() => {})
       }
       const reset = () => {
         if (!isScene || !item) return
+        setRebuilding(true)
         store.saveControls(item.id, {}).catch(() => {})
       }
       const renderInput = (definition) => {
@@ -1150,7 +1170,9 @@ body.dshwp-wallpaper-on [data-slot="sidebar.session.action"] button {
                   h('div', { className: 'dshwp-option__text' },
                     h('div', { className: 'dshwp-option__label' }, definition.text || definition.name),
                     h('div', { className: 'dshwp-option__hint' },
-                      definition.name + (sameValue(value, definition.default) ? '' : ' · ' + translate(t, 'controlsChanged', { count: 1 })))),
+                      definition.type === 'slider'
+                        ? (Number(value) === Number(definition.default) ? '' : translate(t, 'controlsChanged', { count: 1 }))
+                        : (String(value) === String(definition.default) ? '' : translate(t, 'controlsChanged', { count: 1 })))),
                   h('div', { className: 'dshwp-control-row__input' }, renderInput(definition)))
               }))
           }),
@@ -1177,6 +1199,7 @@ body.dshwp-wallpaper-on [data-slot="sidebar.session.action"] button {
         h('span', { className: 'dshwp-hint-line' }, open ? '−' : '+')),
         h('p', { className: 'dshwp-hint-line' }, t('controlsHint')),
         !snap.sceneLive ? h('p', { className: 'dshwp-hint-line' }, t('controlsNoLive')) : null,
+        rebuilding ? h('p', { className: 'dshwp-hint-line', role: 'status' }, t('controlsReloading')) : null,
         open ? body : null)
     }
 
@@ -1234,11 +1257,14 @@ body.dshwp-wallpaper-on [data-slot="sidebar.session.action"] button {
         if (!scenePlaying) return
         const frame = frameRef.current
         if (!frame || !frame.contentWindow || !snap.controlsProperties || snap.controlsProperties.length === 0) return
-        frame.contentWindow.postMessage({
-          source: 'dsh-wallpaper-host',
-          type: 'properties',
-          values: snap.controlsValues || {},
-        }, window.location.origin)
+        const timer = window.setTimeout(() => {
+          frame.contentWindow.postMessage({
+            source: 'dsh-wallpaper-host',
+            type: 'properties',
+            values: snap.controlsValues || {},
+          }, window.location.origin)
+        }, 140)
+        return () => window.clearTimeout(timer)
       }, [scenePlaying, item && item.id, snap.controlsValues])
 
       React.useEffect(() => {

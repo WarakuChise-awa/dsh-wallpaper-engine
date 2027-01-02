@@ -14,6 +14,7 @@ const MAX_TEXT = 300
 const MAX_OPTIONS = 80
 
 const TYPES = new Set(['slider', 'bool', 'combo', 'textinput', 'color'])
+const READONLY_TYPES = new Set(['text', 'group', 'file', 'directory', 'scenetexture'])
 const GROUP_KEYS = [
   'texturefilter', 'cameraparallax', 'cameraparallaxmouse', 'cameraparallaxstrength',
   'camera', 'mouse', 'audio', 'audiovisualization', 'text', 'music', 'general',
@@ -93,9 +94,10 @@ export function normalizePropertyDefinition(name, raw) {
   if (typeof name !== 'string' || !name || name.length > MAX_NAME) return null
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const type = typeof raw.type === 'string' ? raw.type.toLowerCase() : ''
+  if (READONLY_TYPES.has(type)) return null
   if (!TYPES.has(type) || !('value' in raw)) return null
   if (name === 'schemecolor' || name.toLowerCase() === 'schemecolor') return null
-  const text = cleanText(raw.text ?? name, MAX_TEXT) || name
+  const text = cleanPropertyLabel(raw.text ?? name, name)
   const base = { name, text, type }
   const min = finiteNumber(raw.min, undefined)
   const max = finiteNumber(raw.max, undefined)
@@ -154,6 +156,32 @@ function guessGroup(name, text) {
   return 'general'
 }
 
+/** Wallpaper Engine authoring labels are small HTML snippets. Never feed raw
+ * markup or technical property ids to React as visible UI text. */
+export function cleanPropertyLabel(value, fallback = '') {
+  const raw = typeof value === 'string' ? value : cleanText(value, MAX_TEXT)
+  const text = raw
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+  return cleanText(text, MAX_TEXT) || cleanText(fallback, MAX_TEXT)
+}
+
+export function isReadOnlyProperty(name, raw) {
+  const type = raw && typeof raw.type === 'string' ? raw.type.toLowerCase() : ''
+  return READONLY_TYPES.has(type)
+    || name.toLowerCase() === 'schemecolor'
+    || /^(?:ui_[a-z0-9_]+|newproperty\d+)$/i.test(name) && type === ''
+    || (!type && typeof raw?.value === 'string' && /<[^>]+>/.test(raw.value))
+}
+
 /** Extract mutable declarations from a project.json object. */
 export function extractSceneProperties(project) {
   const raw = project && typeof project === 'object' && project.general && typeof project.general === 'object'
@@ -162,6 +190,7 @@ export function extractSceneProperties(project) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return []
   const definitions = []
   for (const [name, value] of Object.entries(raw)) {
+    if (isReadOnlyProperty(name, value)) continue
     const definition = normalizePropertyDefinition(name, value)
     if (definition) definitions.push(definition)
   }
